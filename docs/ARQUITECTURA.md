@@ -1,6 +1,6 @@
 # Divina Store MX — Arquitectura y conexiones
 
-**Actualizado:** 16 de noviembre de 2026 (pagos con Stripe) · **Admin:** v1.3
+**Actualizado:** 3 de diciembre de 2026 (admin de Pedidos sin Clip: Pagos Stripe, envío en 6 formas, borrar con doble confirmación, avisos al celular) · **Admin:** v1.3
 **Sitio:** https://www.divinastore.com.mx · **Repo:** `angelicatrejoarrieta61-bit/GIT-DE-DIVINA` (rama `main`)
 
 Este documento explica cómo está armado el sitio y con qué se conecta, para que quien lo siga editando no tenga que adivinar. Está escrito a partir del código real. Sustituye a `DEVELOPER_GUIDE.md` y `ESTRUCTURA_PROYECTO.md` (mayo 2026), que quedaron desactualizados (por ejemplo, mencionan una columna `sku` que no existe).
@@ -131,7 +131,7 @@ public/                 imágenes fijas (checkout, favicon, og-image)
 | `/admin/automatizacion` | **Precios automáticos** (Catálogo): productos vigilados, pedidos por comprar (verificación en vivo) y reglas |
 | `/admin/oportunidades` | **Oportunidades y resultados** (Catálogo): qué conviene vender y métricas por producto |
 | `/admin/cupones` | **Códigos de descuento** (Ventas): crear, generar, editar, pausar y borrar cupones |
-| `/admin/reportes?pagos=clip` | Abre el modal **Pagos Clip** dentro de Pedidos (el antiguo `/admin/config?section=clip-payments` redirige aquí) |
+| `/admin/reportes?pagos=stripe` | Abre el modal **Pagos Stripe** dentro de Pedidos (menú lateral "Pagos Stripe" con el logo; cualquier `?pagos=` lo abre, también el antiguo `?pagos=clip`) |
 | `/admin/config?section=…` | Diseño de la tienda (General, Home, colecciones, páginas) |
 | `/admin/mensajes`, `/admin/newsletter`, `/admin/blog` | Clientes y contenido |
 | `/admin/promotores`, `/admin/usuarios` | Promotoras y usuarios |
@@ -167,7 +167,8 @@ Clip canceló la cuenta de forma definitiva el 14-nov-2026 (folio 05550506). El 
 6. **Webhook** (`POST /api/stripe` con `Stripe-Signature`, firma validada con `STRIPE_WEBHOOK_SECRET`, tolerancia 5 min): `payment_intent.succeeded` → misma regla del punto 4 (por si la clienta cerró la pestaña); `payment_intent.canceled` → cancelado; `payment_intent.payment_failed` → nota con el motivo. Si no se pudo escribir en la base responde 500 y Stripe reintenta.
 7. **`/pago-exitoso`:** consulta `status` al abrir y cada 4 s mientras siga `pending` (pago en proceso); solo dice "aprobado" cuando el servidor lo confirmó.
 8. **Candados en la base** (`20261116120000_orders_stripe.sql`): las columnas `stripe_*` solo las escribe el servidor; la llave pública (`anon`) **no puede** crear ni cambiar un pedido a `paid/shipped/delivered`. La sesión del admin sí puede (pagos por transferencia).
-9. **Admin → Pedidos:** un pedido con `stripe_payment_status = 'paid'` cuenta como cobro confirmado ("Aprobado") y habilita "Enviar pedido". El monto comparado es `stripe_amount`.
+9. **Admin → Pedidos** (3-dic-2026): el estado del cobro sale de `payment_info` (`stripe_status`, `stripe_amount`, `card`, `stripe_refunded`, `stripe_disputed`, `stripe_error`, `stripe_decline_code`, `receipt_url`, `paid_at`); `stripe_payment_status = 'paid'` (columna de la versión con Checkout alojado) también cuenta. **Cobrado** y monto igual al total (±$0.50) habilita "Enviar pedido".
+10. **`/api/stripe · verify`** (requiere sesión del admin, `Authorization: Bearer <token>`): hasta 25 pedidos por llamada (sin ids: los de 60 días con cobro). Consulta el PaymentIntent con `latest_charge`, aplica la regla del punto 4 (si Stripe cobró un pedido "Sin pagar", lo pasa a pagado y avisa) y guarda en `payment_info` tarjeta, recibo, reembolsado, disputa, motivo de rechazo y modo (prueba/real). Pedidos la llama sola al abrir para los cobros sin estado final o pagados sin tarjeta.
 
 **Variables (Vercel):** `STRIPE_SECRET_KEY` (sk_…), `STRIPE_WEBHOOK_SECRET` (whsec_…), `VITE_STRIPE_PUBLISHABLE_KEY` (pk_…, pública por diseño).
 **Webhook en Stripe:** Developers → Webhooks → endpoint `https://www.divinastore.com.mx/api/stripe` con `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`.
@@ -306,7 +307,7 @@ Todo pasa por `/api/send-email`, según el campo `type`:
 | `promoter-welcome` | Alta de promotora | No |
 | `test`, `campaign` | Envíos desde el admin | Sí |
 | `order-paid` | Pedido pagado: aviso a ti + confirmación al cliente. Solo si el pedido está `paid` en la base y una sola vez (usa `admin_notified_at` / `customer_notified_at`) | No |
-| `order-shipped` | Aviso de envío al cliente según la forma de entrega (paquetería con guía · entrega personal · directo del proveedor). 2 intentos | Sí |
+| `order-shipped` | Aviso de envío al cliente según la forma de entrega (DHL/paquetería con guía · entrega personal · recoger pedido con la dirección de Ajustes · DiDi Entrega con liga · directo del proveedor). 2 intentos | Sí |
 | `order-lookup` | Consulta pública del pedido para `/pago-exitoso` y `/mi-pedido`: por `orderId`, o por `number` (8 caracteres) + `email`. Devuelve solo lo que ve el cliente (sin teléfono, pago ni notas) | No |
 | `order-mail-check` | ¿Llegó la confirmación? Consulta en Resend (`emails.get`) los pedidos de los últimos 7 días: *entregado* → listo · *error al enviar* → reintenta (hasta 6) · *rebotó* → 1 reintento si es el primer envío y después te avisa por correo. Lo llama el cron cada 10 min (`sourcing-auto?job=tick`) y Pedidos al abrir | Token del cron o sesión |
 | `order-resend` | Reenviar la confirmación al cliente; opcional corregir su correo | Sí |
@@ -321,19 +322,24 @@ Archivo: `src/pages/admin/AdminOrderReports.tsx` + `AdminOrders.css` (clases `.o
 
 - **Resumen en fichas:** ventas pagadas, ticket promedio, por enviar, sin pagar, clientes; con selector de periodo (hoy, 7 días, 30 días, este mes, todo). Las fichas "Por enviar" y "Sin pagar" filtran la tabla.
 - **Buscador:** cliente, correo, teléfono, # de pedido, guía o producto.
-- **Selección múltiple** y **Borrar** (individual o en lote, con confirmación). Borrar es permanente.
-- **Enviar pedido** (botón con texto en cada pedido pagado; "Envío" para editar): elige la **forma de entrega**:
-  - **Paquetería**: paquetería (u "Otra" con nombre), guía obligatoria y enlace de rastreo opcional.
-  - **Entrega personal**: sin guía; casilla "Ya lo entregué" para pasarlo directo a Entregado.
-  - **Directo del proveedor** (la marca o tienda se lo envía al cliente): proveedor sugerido desde Precios automáticos (`product_sources`), guía y rastreo opcionales. Al cliente se le dice que sale del almacén de la marca/distribuidor y que puede llegar con su empaque.
-  Se guarda en `shipping_carrier` ("Entrega personal" / "Directo de: Amazon MX" / paquetería), pasa a `shipped` (o `delivered`) y, con la casilla, avisa al cliente por correo.
+- **Selección múltiple** y **Borrar** (individual o en lote) con **modal de doble confirmación**: paso 1 lista los pedidos y avisa si alguno tiene cobro en Stripe (borrar no reembolsa); paso 2 pide escribir `BORRAR`. Borrar es permanente.
+- **Acciones de un pedido pagado:** **Enviar pedido** (o "Envío" para editar) · **Etiqueta** · **Borrar**. Sin pagar o cancelado: solo Borrar.
+- **Enviar pedido** abre el modal con 6 **formas de entrega**:
+  - **DHL**: guía obligatoria; el enlace de rastreo se arma solo (`dhl.com/global-en/home/tracking/tracking-express.html?tracking-id=<guía>`), editable.
+  - **Paquetería / Correo**: Estafeta, FedEx, Correos de México, Paquetexpress, Redpack, 99 Minutos, J&T u "Otra"; guía obligatoria, rastreo opcional.
+  - **Entrega personal**: sin guía; casilla "Ya lo entregué" → Entregado.
+  - **Recoger pedido**: muestra la dirección de Pedidos → Ajustes (`ship_from_*`); "Marcar listo para recoger" (queda `shipped`) o "Ya lo recogió" → Entregado. El correo dice "listo para recoger" con esa dirección.
+  - **DiDi Entrega**: liga de seguimiento e ID del viaje opcionales; "Ya lo entregué" → Entregado. El correo trae el botón "Seguir mi entrega".
+  - **Directo del proveedor** (la marca o tienda se lo envía al cliente): proveedor sugerido desde Precios automáticos (`product_sources`), guía y rastreo opcionales.
+  Se guarda en `shipping_carrier` ("DHL" / paquetería / "Entrega personal" / "Recoge en tienda" / "DiDi Entrega" / "Directo de: Amazon MX"), pasa a `shipped` (o `delivered`) y, con la casilla, avisa al cliente por correo (`send-email · order-shipped`). `/mi-pedido` muestra cada forma con su texto.
 - **Etiqueta** (etiqueta 4×6" imprimible en ventana nueva): remitente desde Pedidos → Ajustes (`ship_from_*` en `store_config`) y destinatario del pedido. No es una guía de paquetería: la guía se compra en la paquetería y su número se captura en "Enviar pedido".
 - **Detalle del pedido:** productos con foto, dirección (copiar), correo, WhatsApp, registro de avisos con el **estado del correo al cliente** (Le llegó · Enviado, esperando entrega · Entrega retrasada · No le llegó (rebotó) · No se pudo enviar), **Reenviar confirmación** y **Corregir correo** (guarda el correo nuevo y reenvía), "reenviarme el aviso" y nota interna.
 
 **Mi pedido (`/mi-pedido`, `src/pages/MyOrderPage.tsx`):** ícono de caja junto al carrito (todas las páginas). Muestra los pedidos comprados en ese navegador (`localStorage` `divina-my-orders`, máx. 10) y permite buscar cualquiera con **número de pedido + correo**. Con `?id=` abre ese pedido (liga de los correos). Componente compartido `src/components/OrderView.tsx` + `src/pages/OrderPages.css` (prefijo `op-`), lógica en `src/lib/orderPublic.ts`.
-- **Pago Clip (columna):** Aprobado / En proceso / Rechazado / Cancelado / Reembolsado / Sin verificar / Sin cobro / Monto distinto, con el número de autorización o recibo. Clic = consultar a Clip.
-- **Candado de envío:** "Enviar pedido" y los estados Enviado/Entregado solo se habilitan si Clip reporta **Aprobado** y el monto cobrado coincide con el total. En el detalle hay "Enviar de todos modos" (con confirmación) por si ya se revisó en el panel de Clip; solo dura mientras la página esté abierta.
-- **Pagos Clip (botón y modal):** cobrado en Clip, en proceso, con problema (rechazados, reembolsados, monto distinto o "pagado sin cobro"), sin verificar; tabla con tarjeta, autorización/recibo, monto, estado y última consulta; "Verificar todo con Clip". Fichas del resumen "Cobrado en Clip" y "Por confirmar" lo abren.
+- **Pago (columna, Stripe):** Cobrado / En proceso / Esperando banco / Rechazado / Cancelado / Reembolsado / Reembolso parcial / En disputa / Sin verificar / Sin cobro / Monto distinto, con la tarjeta (marca · últimos 4 · crédito/débito). Clic = consultar a Stripe. Los pedidos cobrados con Clip antes de nov-2026 se ven como **Pagado (anterior)** y se pueden enviar (ya no se consultan). **Del admin se quitó todo lo de Clip** (columna, diagnóstico, modal y la llamada a `/api/clip-verify`).
+- **Candado de envío:** "Enviar pedido" y los estados Enviado/Entregado solo se habilitan si Stripe reporta **Cobrado** y el monto coincide con el total. En el detalle hay "Enviar de todos modos" (con confirmación) para pagos por fuera (transferencia); solo dura mientras la página esté abierta.
+- **Detalle → Pago Stripe:** estado, tarjeta, cobrado, reembolsado, motivo del rechazo en español (`decline_code`), fecha, ID, última consulta y modo prueba; botones **Stripe** (abre el cobro en el panel), **Recibo** y **Consultar a Stripe**.
+- **Pagos Stripe (botón con logo y modal):** fichas Cobrado · En proceso · Con problema · Reembolsado · Sin verificar; filtros; tabla con tarjeta, monto (y reembolso), estado y última consulta; "Verificar con Stripe" y "Panel de Stripe". Fichas del resumen "Cobrado en Stripe" y "Por confirmar" lo abren. Logo: `public/brand/stripe.svg` (ícono de simple-icons, pintado con CSS `mask`).
 - **Clientes:** agrupados por correo; compras y total cuentan solo pedidos pagados. "Enviar email" o "Enviar campaña" abre `/admin/newsletter?para=correo1,correo2` con esos clientes ya seleccionados; si alguno no está en `subscribers`, el aviso permite agregarlo.
 
 ## 12. Blog
@@ -384,6 +390,9 @@ Nunca se guardan en el repositorio.
 | `STRIPE_SECRET_KEY` | `/api/stripe` (crear, consultar y cancelar pagos) | **No** |
 | `STRIPE_WEBHOOK_SECRET` | `/api/stripe` (validar la firma del webhook) | **No** |
 | `RESEND_API_KEY` | Correo | **No** |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Opcional: aviso de pedido pagado a Telegram (`send-email · order-paid`) | **No** |
+| `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY` | Opcional: aviso de pedido pagado por WhatsApp a tu número (CallMeBot, uso personal) | **No** |
+| `NTFY_TOPIC` | Opcional: aviso de pedido pagado en la app ntfy | **No** |
 | `BRIGHTDATA_API_KEY`, `BRIGHTDATA_SERP_ZONE` | Buscador de proveedores | **No** |
 | `SUPABASE_SERVICE_KEY`, `CLIP_API_URL`, `CLIP_API_URL_SECURE` | Solo el código antiguo de Clip | No |
 
@@ -423,7 +432,7 @@ Para trabajar en local: `npm install`, crear un `.env` con las variables `VITE_*
 
 ## 18. Pendientes conocidos
 
-- **SMS de pedido nuevo:** no está. SMS real cuesta por mensaje (Twilio, etc.). Opciones gratis evaluadas: notificación push de Gmail con un filtro para el correo de aviso, bot de Telegram o ntfy.sh (push al celular). Hoy el aviso llega por correo.
+- **Aviso de pedido nuevo al celular** (3-dic-2026): `send-email · order-paid` manda, una sola vez y junto con el correo, un mensaje a Telegram, WhatsApp (CallMeBot) y/o ntfy si sus variables existen en Vercel (sección 15). Sin variables no hace nada. SMS real no es gratis (Twilio, etc.); además la app de Stripe avisa cada pago con notificación push.
 - **Pagos con verificación del banco (3-D Secure):** decidido no implementarlo (29-oct-2026). El pago no aprobado cancela el pedido y la clienta ve "Tu compra no fue satisfactoria. Intenta con otra tarjeta."
 - **Migración `20261029200000_orders_followup.sql`:** columnas del estado del correo al cliente. Se aplica sola con la Action de GitHub si tiene sus 3 secretos.
 - **Cálculo de margen (Abastecimiento):** valores acordados: comisión Clip 5 % total (sin IVA extra, sin cuota fija) y colchón de envío $20 por venta (`sourcing_customer_shipping`); el envío real se cobra aparte al cliente. Se guardan en `store_config` (`sourcing_*`).
@@ -436,7 +445,7 @@ Para trabajar en local: `npm install`, crear un `.env` con las variables `VITE_*
 - **Feed de Google Merchant Center** (productos gratis en Google Shopping): no está; el schema ya trae precio, envío y política sin devoluciones.
 - **Migración `20261009120000_orders_clip.sql`:** debe correrse en Supabase para que exista la columna Pago Clip y el candado.
 - **Migración `20261116120000_orders_stripe.sql`:** columnas `stripe_*` y candado de estado; se aplica sola con la Action al hacer push.
-- **Stripe — pendientes:** (a) el admin de Pedidos sigue rotulando la columna como "Pago Clip" y el modal "Pagos Clip"; un pedido de Stripe se ve "Aprobado". (b) Imágenes del checkout con logos de Clip (`checkout_payment_img`, `checkout_footer_img`, etc.): cambiarlas en Admin → Checkout. (c) El cron sigue llamando `charge-clip · sweep` (sin efecto). (d) Comisión de Clip 5 % en el cálculo de margen: actualizar a la comisión de Stripe cuando se confirme la tarifa de la cuenta. (e) Los 9 archivos muertos de Clip quedaron vacíos (y en `.vercelignore`); borrarlos del repo cuando se pueda.
+- **Stripe — pendientes:** (a) ~~admin con rótulos de Clip~~ resuelto el 3-dic-2026. (b) Imágenes del checkout con logos de Clip (`checkout_payment_img`, `checkout_footer_img`, etc.): cambiarlas en Admin → Checkout. (c) El cron sigue llamando `charge-clip · sweep` (sin efecto). (d) Comisión de Clip 5 % en el cálculo de margen: actualizar a la comisión de Stripe cuando se confirme la tarifa de la cuenta. (e) Los 9 archivos muertos de Clip quedaron vacíos (y en `.vercelignore`); borrarlos del repo cuando se pueda.
 - **Migración `20261025120000_coupons.sql`:** crea `coupons`, `validate_coupon`, columnas `orders.coupon_code`/`discount_amount` y el primer cupón `DESCUENTO202610`. Hasta correrla, `/admin/cupones` muestra el aviso y la tienda solo acepta ese código.
 
 **Revisión del proceso de compra (25-oct-2026)** — hallazgos, sin cambios aplicados:

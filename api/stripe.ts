@@ -13,6 +13,10 @@
  *   (aprobado y monto correcto → pagado + avisos; cancelado → cancelado). Respaldo del webhook.
  * POST { action: 'cancel', orderId, reason? }
  *   El pago falló o la clienta desistió: cancela el PaymentIntent (si aún se puede) y el pedido si sigue sin pagar.
+ * POST { action: 'verify', orderIds? }   (requiere sesión del admin: Authorization: Bearer <token de Supabase>)
+ *   Admin → Pedidos / Pagos Stripe. Consulta a Stripe cada cobro (máx. 25 por llamada; sin ids: los de los
+ *   últimos 60 días con cobro de Stripe) y guarda en `payment_info` estado, monto, tarjeta, reembolsos y motivo
+ *   de rechazo. Si Stripe ya cobró un pedido "Sin pagar", lo pasa a pagado y manda los avisos.
  * POST (con encabezado Stripe-Signature)
  *   Webhook de Stripe, firma verificada con STRIPE_WEBHOOK_SECRET. Eventos:
  *   payment_intent.succeeded · payment_intent.payment_failed · payment_intent.canceled
@@ -53,6 +57,18 @@ function serviceDb() {
 
 function siteHost(req: VercelRequest) {
     return String(req.headers['x-forwarded-host'] || req.headers.host || 'www.divinastore.com.mx').split(',')[0].trim();
+}
+
+/** Sesión del admin (Supabase Auth): sesión iniciada = administrador (ver ARQUITECTURA §6). */
+async function hasAdminSession(req: VercelRequest, db: any): Promise<boolean> {
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token) return false;
+    try {
+        const { data, error } = await db.auth.getUser(token);
+        return !error && Boolean(data?.user);
+    } catch {
+        return false;
+    }
 }
 
 /* ───────────────────────── Stripe REST ───────────────────────── */
@@ -466,6 +482,78 @@ async function handleReconcile(req: VercelRequest, res: VercelResponse, db: any)
     return res.status(200).json({ ok: true, revisados, pagados });
 }
 
+/** Busca el PaymentIntent de un pedido sin id guardado (metadata.order_id). */
+async function findIntentId(orderId: string): Promise<string | null> {
+    const found = await stripeCall('GET', `/payment_intents/search?query=${encodeURIComponent(`metadata['order_id']:'${orderId}'`)}&limit=1`);
+    if (found.ok && found.data?.data?.[0]?.id) return found.data.data[0].id;
+    return null;
+}
+
+/**
+ * Admin: consulta a Stripe y guarda el detalle del cobro (estado, monto, tarjeta, reembolsos, motivo de rechazo).
+ * No cambia nada que Stripe no haya confirmado: el paso a pagado lo decide applyIntent con la misma regla de siempre.
+ */
+async function handleVerify(req: VercelRequest, res: VercelResponse, db: any, body: any) {
+    if (!await hasAdminSession(req, db)) return res.status(401).json({ error: 'Se requiere una sesión de administrador.' });
+
+    let ids: string[] = Array.isArray(body?.orderIds)
+        ? body.orderIds.map(String).filter((x: string) => UUID_RE.test(x)).slice(0, 25)
+        : [];
+    if (!ids.length) {
+        const sinceIso = new Date(Date.now() - 60 * 86400_000).toISOString();
+        const { data, error } = await db.from('orders').select('id,payment_info,status').gte('created_at', sinceIso).order('created_at', { ascending: false }).limit(300);
+        if (error) return res.status(500).json({ error: 'No se pudo leer pedidos: ' + error.message });
+        ids = (data ?? []).filter((o: any) => intentOf(o)).map((o: any) => String(o.id)).slice(0, 25);
+    }
+    if (!ids.length) return res.status(200).json({ ok: true, results: [] });
+
+    const one = async (orderId: string) => {
+        try {
+            const { data: o } = await db.from('orders').select('id,status,payment_info').eq('id', orderId).maybeSingle();
+            if (!o) return { id: orderId, result: 'not_found' };
+            const piId = intentOf(o) || await findIntentId(orderId);
+            if (!piId) return { id: orderId, result: 'no_payment', status: String(o.status) };
+            const r = await getIntent(piId);
+            if (!r.ok) return { id: orderId, result: 'error', error: r.data?.error?.message || `Stripe respondió ${r.status}` };
+            const pi = r.data;
+            const status = await applyIntent(req, db, orderId, pi);
+
+            // Detalle para el admin (se suma a lo que ya guardó applyIntent)
+            const ch = pi?.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+            const { data: cur } = await db.from('orders').select('payment_info,status').eq('id', orderId).maybeSingle();
+            const prev = cur?.payment_info && typeof cur.payment_info === 'object' ? cur.payment_info : {};
+            const info = {
+                ...prev,
+                provider: 'stripe',
+                stripe_payment_intent: pi?.id ?? prev.stripe_payment_intent ?? null,
+                card: cardLabel(pi) || prev.card || null,
+                charge_id: ch?.id ?? prev.charge_id ?? null,
+                receipt_url: ch?.receipt_url ?? prev.receipt_url ?? null,
+                stripe_refunded: ch ? Number(ch.amount_refunded || 0) / 100 : (prev.stripe_refunded ?? 0),
+                stripe_disputed: ch ? Boolean(ch.disputed) : Boolean(prev.stripe_disputed),
+                stripe_error: pi?.last_payment_error?.message || prev.stripe_error || null,
+                stripe_decline_code: pi?.last_payment_error?.decline_code || pi?.last_payment_error?.code || prev.stripe_decline_code || null,
+                stripe_livemode: typeof pi?.livemode === 'boolean' ? pi.livemode : (prev.stripe_livemode ?? null),
+                stripe_created_at: pi?.created ? new Date(pi.created * 1000).toISOString() : (prev.stripe_created_at ?? null),
+                stripe_verified_at: new Date().toISOString(),
+            };
+            const { error: upErr } = await db.from('orders').update({ payment_info: info }).eq('id', orderId);
+            if (upErr) return { id: orderId, result: 'error', error: upErr.message };
+            return { id: orderId, result: 'ok', status: String(cur?.status || status), promoted: o.status !== 'paid' && status === 'paid', payment_info: info };
+        } catch (e: any) {
+            console.error('[stripe] verify', orderId, e?.message);
+            return { id: orderId, result: 'error', error: String(e?.message || 'Error al consultar Stripe').slice(0, 200) };
+        }
+    };
+
+    // De 5 en 5 para no rebasar el tiempo de la función
+    const results: any[] = [];
+    for (let i = 0; i < ids.length; i += 5) {
+        results.push(...await Promise.all(ids.slice(i, i + 5).map(one)));
+    }
+    return res.status(200).json({ ok: true, results });
+}
+
 /* ───────────────────────── Webhook ───────────────────────── */
 
 function verifySignature(raw: string, header: string, secret: string): boolean {
@@ -540,5 +628,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (body?.action === 'status') return handleStatus(req, res, db, body);
     if (body?.action === 'cancel') return handleCancel(req, res, db, body);
     if (body?.action === 'reconcile') return handleReconcile(req, res, db);
+    if (body?.action === 'verify') return handleVerify(req, res, db, body);
     return res.status(400).json({ error: 'Acción no reconocida.' });
 }

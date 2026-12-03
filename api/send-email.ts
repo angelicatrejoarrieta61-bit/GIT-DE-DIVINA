@@ -90,14 +90,74 @@ const isMissingCol = (msg?: string | null) => !!msg && /column|schema cache|PGRS
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
 
-/** Forma de entrega guardada en shipping_carrier: "Entrega personal", "Directo de: Amazon" o la paquetería. */
-function deliveryOf(o: any): { kind: 'personal' | 'proveedor' | 'paqueteria' | null; label: string | null } {
+/**
+ * Forma de entrega guardada en shipping_carrier:
+ * "Entrega personal" · "Recoge en tienda" · "DiDi Entrega" · "Directo de: Amazon" · la paquetería ("DHL", "Estafeta"…).
+ */
+type DeliveryKind = 'personal' | 'pickup' | 'didi' | 'proveedor' | 'paqueteria';
+function deliveryOf(o: any): { kind: DeliveryKind | null; label: string | null } {
   const c = String(o?.shipping_carrier || '').trim();
   if (!c) return { kind: null, label: null };
   if (/^entrega (personal|local)$/i.test(c)) return { kind: 'personal', label: 'Entrega personal' };
+  if (/^recoge/i.test(c)) return { kind: 'pickup', label: 'Recoger pedido' };
+  if (/^didi/i.test(c)) return { kind: 'didi', label: 'DiDi Entrega' };
   const m = c.match(/^directo de:?\s*(.+)$/i);
   if (m) return { kind: 'proveedor', label: `Envío directo de ${m[1].trim()}` };
   return { kind: 'paqueteria', label: c };
+}
+
+/** Dirección para recoger: la del remitente de Pedidos → Ajustes (ship_from_* en store_config). */
+async function pickupAddress(db: Db): Promise<string> {
+  const keys = ['ship_from_name', 'ship_from_phone', 'ship_from_address', 'ship_from_city', 'ship_from_state', 'ship_from_zip'];
+  const { data } = await db.from('store_config').select('key,value').in('key', keys);
+  const v: Record<string, string> = {};
+  (data ?? []).forEach((r: any) => { v[r.key] = String(r.value || '').trim(); });
+  return [
+    v.ship_from_address,
+    [v.ship_from_city, v.ship_from_state].filter(Boolean).join(', '),
+    v.ship_from_zip ? `CP ${v.ship_from_zip}` : '',
+    v.ship_from_phone ? `Tel. ${v.ship_from_phone}` : '',
+  ].filter(Boolean).map(escapeHtml).join('<br>');
+}
+
+/**
+ * Aviso inmediato a tu celular cuando entra un pedido pagado. Gratis, se activa solo con variables en Vercel:
+ *   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID   → mensaje de Telegram (bot propio)
+ *   CALLMEBOT_PHONE + CALLMEBOT_APIKEY      → WhatsApp a tu número (CallMeBot, uso personal)
+ *   NTFY_TOPIC                              → notificación de la app ntfy
+ * Sin variables no hace nada. Nunca detiene el correo ni la venta (errores solo en el log).
+ */
+async function pushAlert(text: string, link: string) {
+  const withTimeout = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(t));
+  };
+  const jobs: Array<Promise<unknown>> = [];
+  const tgToken = process.env.TELEGRAM_BOT_TOKEN;
+  const tgChat = process.env.TELEGRAM_CHAT_ID;
+  if (tgToken && tgChat) {
+    jobs.push(withTimeout(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: tgChat, text: `${text}\n${link}`, disable_web_page_preview: true }),
+    }));
+  }
+  const cmbPhone = process.env.CALLMEBOT_PHONE;
+  const cmbKey = process.env.CALLMEBOT_APIKEY;
+  if (cmbPhone && cmbKey) {
+    jobs.push(withTimeout(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(cmbPhone)}&apikey=${encodeURIComponent(cmbKey)}&text=${encodeURIComponent(`${text}\n${link}`)}`));
+  }
+  const topic = process.env.NTFY_TOPIC;
+  if (topic) {
+    jobs.push(withTimeout(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: 'POST',
+      headers: { Title: 'Divina: pedido nuevo', Tags: 'shopping_bags', Click: link, Priority: 'high' },
+      body: text,
+    }));
+  }
+  const out = await Promise.allSettled(jobs);
+  out.forEach((r) => { if (r.status === 'rejected') console.error('[pushAlert]', (r.reason as Error)?.message); });
 }
 
 /** Actualiza el pedido; si faltan columnas nuevas (migración pendiente) usa `fallback`. */
@@ -129,25 +189,32 @@ function confirmationHtml(o: any) {
     <p style="margin:22px 0 0;font-size:13px;color:#666">Pedido #${shortId(o.id)}. ¿Dudas? Responde a este correo.</p>`);
 }
 
-function shippedHtml(o: any) {
+function shippedHtml(o: any, pickupAddr = '') {
   const d = deliveryOf(o);
   const link = o.tracking_url && /^https?:\/\//i.test(o.tracking_url) ? String(o.tracking_url) : '';
   const first = escapeHtml(String(o.customer_name || '').split(' ')[0] || '');
   const head = d.kind === 'personal'
     ? `<h1 style="margin:0 0 8px;font-size:24px">¡Tu pedido va en camino!</h1>
        <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#444">Hola ${first}, tu pedido #${shortId(o.id)} te lo entregamos en persona. Te contactaremos para coordinar la entrega.</p>`
+    : d.kind === 'pickup'
+      ? `<h1 style="margin:0 0 8px;font-size:24px">¡Tu pedido está listo para recoger!</h1>
+         <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#444">Hola ${first}, tu pedido #${shortId(o.id)} ya te espera. Lleva tu número de pedido; si tienes dudas del horario, responde a este correo.</p>
+         ${pickupAddr ? `<div style="background:#f3f2ee;border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.7;margin-bottom:6px"><strong>Dónde recogerlo</strong><br>${pickupAddr}</div>` : ''}`
+    : d.kind === 'didi'
+      ? `<h1 style="margin:0 0 8px;font-size:24px">¡Tu pedido va en camino!</h1>
+         <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#444">Hola ${first}, tu pedido #${shortId(o.id)} va con un repartidor de DiDi Entrega. ${link ? 'Puedes seguirlo en tiempo real con el botón de abajo.' : 'Llega hoy mismo.'}</p>`
     : d.kind === 'proveedor'
       ? `<h1 style="margin:0 0 8px;font-size:24px">¡Tu pedido va en camino!</h1>
          <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#444">Hola ${first}, tu pedido #${shortId(o.id)} sale directo del almacén de la marca/distribuidor para que te llegue más rápido. Puede llegar con su empaque.</p>`
       : `<h1 style="margin:0 0 8px;font-size:24px">¡Tu pedido va en camino!</h1>
          <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#444">Hola ${first}, ya enviamos tu pedido #${shortId(o.id)}.</p>`;
-  const box = o.tracking_number || d.kind === 'paqueteria'
+  const box = (o.tracking_number && d.kind !== 'didi') || d.kind === 'paqueteria'
     ? `<div style="background:#f3f2ee;border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.7">
         <strong>Entrega:</strong> ${escapeHtml(d.label || '—')}<br>
         <strong>Número de guía:</strong> ${escapeHtml(o.tracking_number || '—')}
       </div>` : '';
   return shell(`${head}${box}
-    ${link ? btn(link, 'Rastrear mi pedido') : btn(myOrderLink(o), 'Ver mi pedido')}
+    ${link ? btn(link, d.kind === 'didi' ? 'Seguir mi entrega' : 'Rastrear mi pedido') : btn(myOrderLink(o), 'Ver mi pedido')}
     <h3 style="margin:22px 0 6px;font-size:14px">Contenido</h3>
     ${itemsTable(o.items)}
     <p style="margin:22px 0 0;font-size:13px;color:#666">¿Dudas? Responde a este correo.</p>`);
@@ -462,6 +529,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (error) throw new Error(error.message);
         await db.from('orders').update({ admin_notified_at: nowIso() }).eq('id', o.id);
         sent.push('admin');
+        const units = (Array.isArray(o.items) ? o.items : []).reduce((s: number, i: any) => s + (Number(i?.quantity) || 1), 0);
+        await pushAlert(
+          `🛍️ Pedido nuevo #${shortId(o.id)} · ${money(o.total)}\n${units} pieza${units === 1 ? '' : 's'} · ${String(o.customer_name || 'Cliente').slice(0, 60)} · ${[o.customer_city, o.customer_state].filter(Boolean).join(', ')}`,
+          ADMIN_URL,
+        );
       }
 
       let customer: string | null = null;
@@ -514,14 +586,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (oErr) throw new Error(oErr.message);
       if (!o) return res.status(404).json({ ok: false, error: 'Pedido no encontrado.' });
       if (!o.customer_email || !EMAIL_RE.test(o.customer_email)) return res.status(400).json({ ok: false, error: 'El pedido no tiene un correo válido.' });
+      const kind = deliveryOf(o).kind;
+      const pickup = kind === 'pickup' ? await pickupAddress(db) : '';
+      const subjectLine = kind === 'pickup'
+        ? `Tu pedido #${shortId(o.id)} está listo para recoger 🛍️`
+        : `Tu pedido #${shortId(o.id)} va en camino 🚚`;
       let lastErr = '';
       for (let i = 0; i < 2; i += 1) {
         const { error } = await resend.emails.send({
           from: FROM,
           to: [o.customer_email],
           replyTo: TO,
-          subject: `Tu pedido #${shortId(o.id)} va en camino 🚚`,
-          html: shippedHtml(o),
+          subject: subjectLine,
+          html: shippedHtml(o, pickup),
         });
         if (!error) {
           await db.from('orders').update({ shipping_notified_at: nowIso() }).eq('id', o.id);

@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, ClipboardList, CreditCard, HeartHandshake, Package, Search, Mail, Megaphone, PenLine,
+  LayoutDashboard, ClipboardList, HeartHandshake, Package, Search, Mail, Megaphone, PenLine,
   Settings, Home, LayoutTemplate, FileText, Users, ChevronDown, Plus, ExternalLink, LogOut, Save, Menu, X,
   Trash2, ArrowUp, ArrowDown, Check, Info, Phone, ShoppingCart, TicketPercent, Bot, Lightbulb, type LucideIcon,
 } from 'lucide-react';
@@ -50,6 +50,19 @@ const RESERVED_KEYS = new Set([
   'home', 'inicio', 'site-general', 'products-config', 'clip-payments', 'footer', 'checkout', 'blog', 'admin',
   ...BUILT_IN_SECTIONS.map((s) => s.key),
 ]);
+
+/** Logo de Stripe para el menú (public/brand/stripe.svg en un cuadro morado de marca). Mismo uso que un ícono de lucide. */
+const StripeNavIcon = (({ size = 15 }: { size?: number }) => (
+  <span
+    aria-hidden="true"
+    style={{ width: size, height: size, flex: 'none', display: 'inline-grid', placeItems: 'center', borderRadius: 4, background: '#635BFF' }}
+  >
+    <span style={{
+      width: Math.round(size * 0.62), height: Math.round(size * 0.62), background: '#fff',
+      WebkitMask: 'url(/brand/stripe.svg) center / contain no-repeat', mask: 'url(/brand/stripe.svg) center / contain no-repeat',
+    }} />
+  </span>
+)) as unknown as LucideIcon;
 
 const slugify = (s: string) => s
   .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -315,7 +328,7 @@ export const AdminLayout: React.FC = () => {
   // ── Helpers de render ──────────────────────────────────────
   const isPath = (p: string) => location.pathname === p || location.pathname.startsWith(`${p}/`);
   const isSection = (key: string) => onConfig && currentSection === key;
-  const clipOpen = new URLSearchParams(location.search).get('pagos') === 'clip';
+  const payOpen = new URLSearchParams(location.search).has('pagos'); // modal Pagos Stripe dentro de Pedidos
 
   const showSave = onConfig && currentSection !== 'clip-payments';
 
@@ -343,8 +356,8 @@ export const AdminLayout: React.FC = () => {
           <NavItem to="/admin" icon={LayoutDashboard} label="Resumen" active={location.pathname === '/admin'} />
 
           <NavGroup id="ventas" title="Ventas" closed={!!closed.ventas} onToggle={toggleGroup}>
-            <NavItem to="/admin/reportes" icon={ClipboardList} label="Pedidos" active={isPath('/admin/reportes') && !clipOpen} />
-            <NavItem to="/admin/reportes?pagos=clip" icon={CreditCard} label="Pagos Clip" active={isPath('/admin/reportes') && clipOpen} />
+            <NavItem to="/admin/reportes" icon={ClipboardList} label="Pedidos" active={isPath('/admin/reportes') && !payOpen} />
+            <NavItem to="/admin/reportes?pagos=stripe" icon={StripeNavIcon} label="Pagos Stripe" active={isPath('/admin/reportes') && payOpen} />
             <NavItem to="/admin/cupones" icon={TicketPercent} label="Códigos de descuento" active={isPath('/admin/cupones')} />
             <NavItem to="/admin/promotores" icon={HeartHandshake} label="Promotores y comisiones" active={isPath('/admin/promotores')} />
           </NavGroup>

@@ -56,12 +56,14 @@ export const OrderView: React.FC<{ order: PublicOrder; compact?: boolean }> = ({
       {(order.status === 'shipped' || order.status === 'delivered') && order.delivery.kind && (
         <section className="op-ship">
           <span className="op-ship__icon" aria-hidden="true">
-            {order.delivery.kind === 'personal' ? <Home size={16} /> : order.delivery.kind === 'proveedor' ? <Store size={16} /> : <Truck size={16} />}
+            {order.delivery.kind === 'personal' ? <Home size={16} /> : order.delivery.kind === 'proveedor' || order.delivery.kind === 'pickup' ? <Store size={16} /> : <Truck size={16} />}
           </span>
           <div>
             <strong>{order.delivery.kind === 'personal' ? 'Entrega personal' : order.delivery.label}</strong>
             <span>
               {order.delivery.kind === 'personal' && 'Te contactamos para coordinar la entrega.'}
+              {order.delivery.kind === 'pickup' && (order.status === 'delivered' ? 'Ya lo recogiste. ¡Gracias!' : 'Tu pedido está listo. Te enviamos por correo dónde recogerlo.')}
+              {order.delivery.kind === 'didi' && (order.status === 'delivered' ? 'Entregado por DiDi Entrega.' : 'Va con un repartidor de DiDi; llega hoy.')}
               {order.delivery.kind === 'proveedor' && 'Sale directo del almacén de la marca o distribuidor; puede llegar con su empaque.'}
               {order.tracking_number && <> Guía: <b>{order.tracking_number}</b></>}
             </span>

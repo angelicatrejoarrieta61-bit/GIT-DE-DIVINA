@@ -266,7 +266,7 @@
 .ord-toast.is-ok { background: var(--o-accent); color: #0a0a0b; }
 .ord-toast.is-err { background: #3a1414; color: #ffd0d0; border: 1px solid rgba(255,138,138,.5); }
 
-/* Pago Clip */
+/* Pago Stripe */
 .ord-pay { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .ord-pay__chip {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 100px;
@@ -303,14 +303,65 @@
 .ord-paybox__diag { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--o-line2); }
 .ord-paybox__diag h5 { margin: 0 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--o-muted); }
 
-.ord-clipm { width: min(1080px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); gap: 10px; }
-.ord-clipm header { gap: 8px; flex-wrap: wrap; }
+/* Marca Stripe (logo de public/brand/stripe.svg pintado con color) */
+.ord { --o-stripe: #635bff; --o-stripe-soft: #a5a1ff; }
+.ord-stripe {
+  display: inline-block; flex: none; vertical-align: -2px; background: currentColor;
+  -webkit-mask: url(/brand/stripe.svg) center / contain no-repeat; mask: url(/brand/stripe.svg) center / contain no-repeat;
+}
+.ord-btn--stripe .ord-stripe, .ord-paybox__head h4 .ord-stripe { color: var(--o-stripe-soft); }
+.ord-btn--stripe.is-on { border-color: var(--o-stripe-soft); color: var(--o-stripe-soft); }
+.ord-btn--stripe:hover:not(:disabled) { border-color: rgba(165,161,255,.6); background: rgba(99,91,255,.1); }
+.ord-btn--stripe-solid { background: var(--o-stripe); border-color: var(--o-stripe); color: #fff; }
+.ord-btn--stripe-solid:hover:not(:disabled) { background: #7a73ff; border-color: #7a73ff; }
+.ord-btn--danger-solid { background: #d94848; border-color: #d94848; color: #fff; }
+.ord-btn--danger-solid:hover:not(:disabled) { background: #e65c5c; border-color: #e65c5c; }
+
+/* Acciones de la fila */
+.ord-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+
+/* Modal Pagos Stripe */
+.ord-paym { width: min(1080px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); gap: 10px; position: relative; overflow: hidden; }
+.ord-paym::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, #635bff, #a5a1ff 55%, #80e9ff); }
+.ord-paym__head { gap: 10px; flex-wrap: wrap; }
+.ord-paym__brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ord-paym__brand h2 { font-size: 16px; }
+.ord-paym__brand p { margin: 1px 0 0; font-size: 11.5px; color: var(--o-muted); }
+.ord-paym__logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--o-stripe); color: #fff; box-shadow: 0 6px 18px rgba(99,91,255,.35), inset 0 1px 0 rgba(255,255,255,.25); }
 .ord-kpis--tight { margin-bottom: 0; }
-.ord-clipm .ord-chips { margin-bottom: 0; }
-.ord-clipm__table { flex: 1; min-height: 120px; overflow: auto; }
-.ord-clipm__table thead th { position: sticky; top: 0; background: #18181a; z-index: 1; }
-.ord-clipm__note { margin: 0; font-size: 11.5px; }
-.ord-clipm__note strong { color: var(--o-ok); }
+.ord-paym .ord-chips { margin-bottom: 0; }
+.ord-paym__table { flex: 1; min-height: 120px; overflow: auto; }
+.ord-paym__table thead th { position: sticky; top: 0; background: #18181a; z-index: 1; }
+.ord-paym__note { margin: 0; font-size: 11.5px; }
+.ord-paym__note strong { color: var(--o-ok); }
+
+/* Modal Enviar pedido (6 formas de entrega) */
+.ord-shipm { width: min(600px, 100%); }
+.ord-seg--6 { grid-template-columns: repeat(3, 1fr); }
+.ord-seg button strong svg { flex: none; }
+.ord-hint { margin: 0; font-size: 11.5px; color: var(--o-muted); line-height: 1.4; }
+.ord-pickup { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border-radius: 8px; border: 1px dashed var(--o-line2); background: rgba(255,255,255,.025); }
+.ord-pickup svg { color: var(--o-accent); margin-top: 2px; flex: none; }
+.ord-pickup strong { display: block; font-size: 12px; color: #fff; }
+.ord-pickup span { display: block; font-size: 12px; color: var(--o-muted); line-height: 1.4; }
+@media (max-width: 560px) { .ord-seg--6 { grid-template-columns: 1fr 1fr; } }
+
+/* Modal Borrar (doble confirmación) */
+.ord-del { width: min(460px, 100%); border-color: rgba(255,138,138,.35); }
+.ord-del h2 svg { color: var(--o-danger); }
+.ord-del__step { display: inline-flex; gap: 4px; }
+.ord-del__step i { width: 18px; height: 4px; border-radius: 4px; background: var(--o-line2); transition: background .2s; }
+.ord-del__step i.is-on { background: var(--o-danger); }
+.ord-del__list { list-style: none; margin: 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--o-line); border-radius: 8px; background: rgba(0,0,0,.2); max-height: 170px; overflow: auto; }
+.ord-del__list li { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.ord-del__who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--o-text); }
+.ord-del__msg { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--o-text); }
+.ord-del .ord-error { display: flex; gap: 6px; align-items: flex-start; font-weight: 500; line-height: 1.45; }
+.ord-del .ord-error svg { flex: none; margin-top: 2px; }
+.ord-del__confirm { display: flex; flex-direction: column; gap: 10px; }
+.ord-del__confirm footer { display: flex; gap: 6px; align-items: center; }
+.ord-del__confirm input { letter-spacing: .12em; font-weight: 700; text-transform: uppercase; }
+.ord-del__word { color: var(--o-danger); letter-spacing: .08em; }
 
 /* Responsive */
 @media (max-width: 1100px) {
@@ -328,5 +379,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ord-modal, .ord-modal__panel, .ord-toast, .ord-spin { animation: none; }
-  .ord-pay__chip { transition: none; }
+  .ord-pay__chip, .ord-del__step i { transition: none; }
 }

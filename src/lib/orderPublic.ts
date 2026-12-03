@@ -29,7 +29,7 @@ export interface PublicOrder {
     name: string | null; street: string | null; neighborhood: string | null;
     city: string | null; state: string | null; zip: string | null; reference: string | null;
   };
-  delivery: { kind: 'personal' | 'proveedor' | 'paqueteria' | null; label: string | null };
+  delivery: { kind: 'personal' | 'pickup' | 'didi' | 'proveedor' | 'paqueteria' | null; label: string | null };
   tracking_number: string | null;
   tracking_url: string | null;
   shipped_at: string | null;
