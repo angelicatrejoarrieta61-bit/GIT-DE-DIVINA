@@ -6,8 +6,9 @@
  * Por eso es JavaScript puro, sin dependencias. Los tipos están en seoRules.d.ts.
  *
  * Reglas de negocio que refleja (no inventar otras):
- *   - Envío $120 MXN por pedido; gratis desde $999 (src/lib/shipping.ts lo reexporta).
- *   - Productos 100% originales; pago con tarjeta procesado por Clip.
+ *   - Envío a domicilio $99 MXN por pedido; gratis desde $999. DiDi Entrega (solo CDMX) $70 fijo.
+ *     Recoger en sucursal (Pestalozzi 515, CDMX) gratis. src/lib/shipping.ts lo reexporta; api/stripe.ts cobra igual.
+ *   - Productos 100% originales; pago con tarjeta procesado por Stripe.
  *   - No hay devoluciones (MerchantReturnNotPermitted).
  */
 
@@ -18,8 +19,20 @@ export const STORAGE_BUCKET = 'divina-assets';
 
 /** false = el envío no se cobra (todo sale en $0). Poner true para volver a cobrar SHIPPING_COST. */
 export const SHIPPING_ACTIVE = true;
-export const SHIPPING_COST = 120;
-export const FREE_SHIPPING_FROM = 999;
+export const SHIPPING_COST = 99;          // envío a domicilio (paquetería), IVA incluido
+export const FREE_SHIPPING_FROM = 999;    // envío a domicilio gratis desde este monto de productos
+export const DIDI_COST = 70;              // DiDi Entrega, precio fijo, solo CDMX
+export const PICKUP_BRANCH = 'Suc. Pestalozzi 515';
+export const PICKUP_ADDRESS = 'Pestalozzi 515, Ciudad de México';
+/** Formas de entrega válidas (las mismas en carrito, checkout y servidor). */
+export const DELIVERY_METHODS = ['envio', 'didi', 'sucursal'];
+/** Costo de entrega antes de cupones: envío $99 (gratis desde $999) · DiDi $70 · sucursal $0. */
+export function deliveryCost(method, productsSubtotal) {
+  if (!SHIPPING_ACTIVE || !productsSubtotal || productsSubtotal <= 0) return 0;
+  if (method === 'sucursal') return 0;
+  if (method === 'didi') return DIDI_COST;
+  return productsSubtotal >= FREE_SHIPPING_FROM ? 0 : SHIPPING_COST;
+}
 
 export const HOME_TITLE = 'Skincare original en México | ISDIN, La Roche-Posay | Divina Store';
 export const HOME_DESCRIPTION =

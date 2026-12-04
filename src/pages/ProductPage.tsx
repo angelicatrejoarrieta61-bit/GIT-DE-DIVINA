@@ -371,7 +371,7 @@ export const ProductPage: React.FC = () => {
               </div>
 
               <ul className="pdp-trust">
-                <li><Truck size={15} aria-hidden="true" /><span>{product.price >= FREE_SHIPPING_FROM ? 'Envío gratis' : <>Envío ${SHIPPING_COST} · <strong>gratis desde ${FREE_SHIPPING_FROM}</strong></>}</span></li>
+                <li><Truck size={15} aria-hidden="true" /><span>{product.price >= FREE_SHIPPING_FROM ? 'Envío gratis · o recoge en sucursal' : <>Envío ${SHIPPING_COST} · <strong>gratis desde ${FREE_SHIPPING_FROM}</strong> · sucursal gratis</>}</span></li>
                 <li><BadgeCheck size={15} aria-hidden="true" /><span>Producto original</span></li>
                 <li><ShieldCheck size={15} aria-hidden="true" /><span>Pago seguro con tarjeta</span></li>
               </ul>

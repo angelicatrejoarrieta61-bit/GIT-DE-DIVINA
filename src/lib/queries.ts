@@ -229,6 +229,12 @@ export const createOrder = async (order: Omit<Order, 'id' | 'created_at'>): Prom
     console.error(retry.error);
     return null;
   }
+  // Columna de forma de entrega pendiente (migración 20261204120000_orders_delivery.sql): se guarda sin ella;
+  // el servidor toma la forma de entrega que manda el checkout.
+  if ('delivery_method' in order && (error.code === 'PGRST204' || /delivery_method/.test(error.message || ''))) {
+    const { delivery_method: _m, ...rest } = order as Record<string, unknown>;
+    return createOrder(rest as Omit<Order, 'id' | 'created_at'>);
+  }
   console.error(error);
   return null;
 };

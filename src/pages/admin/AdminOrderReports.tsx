@@ -833,7 +833,9 @@ const ShipModal: React.FC<{
   onDone: (patch: Partial<Order>, msg: { kind: 'ok' | 'err'; text: string }) => void;
 }> = ({ order, pickup, onClose, onDone, onLabel }) => {
   const initial = shipKindOf(order.shipping_carrier);
-  const [kind, setKind] = useState<ShipKind>(order.shipping_carrier ? initial.kind : 'dhl');
+  // Sin envío capturado: se propone lo que eligió la clienta en el carrito (didi · sucursal · envío a domicilio)
+  const chosen = order.delivery_method === 'didi' ? 'didi' : order.delivery_method === 'sucursal' ? 'pickup' : 'dhl';
+  const [kind, setKind] = useState<ShipKind>(order.shipping_carrier ? initial.kind : chosen);
   const [carrier, setCarrier] = useState(initial.carrier && CARRIERS.includes(initial.carrier) ? initial.carrier : initial.kind === 'paqueteria' && initial.carrier ? 'Otra' : 'Estafeta');
   const [otherCarrier, setOtherCarrier] = useState(initial.kind === 'paqueteria' && initial.carrier && !CARRIERS.includes(initial.carrier) ? initial.carrier : '');
   const [supplier, setSupplier] = useState(initial.supplier);
@@ -928,6 +930,9 @@ const ShipModal: React.FC<{
           <button type="button" className="ord-icon" onClick={onClose} disabled={saving} aria-label="Cerrar"><X size={15} /></button>
         </header>
         <p className="ord-modal__to"><strong>{order.customer_name}</strong> · {[order.customer_city, order.customer_state].filter(Boolean).join(', ')} · {unitsOf(order)} pza · {money(order.total)}</p>
+        {order.delivery_method && (
+          <p className="ord-hint">La clienta eligió: <strong>{order.delivery_method === 'didi' ? 'DiDi Entrega' : order.delivery_method === 'sucursal' ? 'Recoger en sucursal' : 'Envío a domicilio'}</strong></p>
+        )}
 
         <div className="ord-seg ord-seg--6" role="radiogroup" aria-label="Forma de entrega">
           {SHIP_KINDS.map(x => (

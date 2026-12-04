@@ -57,6 +57,8 @@ export interface Order {
   customer_neighborhood?: string;
   customer_zip?: string;
   customer_reference?: string;
+  /** Forma de entrega elegida: envio · didi · sucursal (migración 20261204120000_orders_delivery.sql) */
+  delivery_method?: string | null;
   payment_info?: any;
   accepts_marketing?: boolean;
   promoter_id?: string;

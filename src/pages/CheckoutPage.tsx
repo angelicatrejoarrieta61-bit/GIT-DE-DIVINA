@@ -4,7 +4,8 @@ import { useCartStore } from '../store/cartStore';
 import { createOrder, getStoreConfig, getProducts } from '../lib/queries';
 import { useAdminPreview } from '../hooks/useadminpreview';
 import type { CartItem } from '../types';
-import { shippingFor, orderTotal, missingForFreeShipping, shippingCouponDiscount, FREE_SHIPPING_FROM } from '../lib/shipping';
+import { shippingFor, orderTotal, missingForFreeShipping, shippingCouponDiscount, FREE_SHIPPING_FROM, SHIPPING_COST, DIDI_COST, DELIVERY_INFO, PICKUP_BRANCH, PICKUP_ADDRESS, isCdmx } from '../lib/shipping';
+import { DeliveryOptions } from '../components/DeliveryOptions';
 import { getImageUrl } from '../lib/supabase';
 import './CheckoutPage.css';
 import { analyticsItems, trackEvent } from '../lib/analytics';
@@ -72,12 +73,13 @@ const isHex = (v?: string) => !!v && /^#[0-9a-f]{6}$/i.test(v);
 type FieldKey = 'name' | 'email' | 'phone' | 'zip' | 'city' | 'neighborhood' | 'address';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/** Reglas del formulario de envío. Devuelve el mensaje de cada campo con problema. */
-function validateShipping(f: { name: string; email: string; phone: string; zip: string; city: string; neighborhood: string; address: string }) {
+/** Reglas del formulario de envío. Devuelve el mensaje de cada campo con problema. Recoger en sucursal: sin domicilio. */
+function validateShipping(f: { name: string; email: string; phone: string; zip: string; city: string; neighborhood: string; address: string }, pickup = false) {
   const e: Partial<Record<FieldKey, string>> = {};
   if (f.name.trim().split(/\s+/).filter(Boolean).length < 2) e.name = 'Escribe nombre y apellido.';
   if (!EMAIL_RE.test(f.email.trim())) e.email = 'Revisa tu correo.';
   if (f.phone.replace(/\D/g, '').length !== 10) e.phone = 'Celular a 10 dígitos.';
+  if (pickup) return e;
   if (!/^\d{5}$/.test(f.zip.trim())) e.zip = 'CP de 5 dígitos.';
   if (!f.city.trim()) e.city = 'Escribe tu ciudad o municipio.';
   if (!f.neighborhood.trim()) e.neighborhood = 'Escribe tu colonia.';
@@ -108,8 +110,9 @@ export const CheckoutPage: React.FC = () => {
   const {
     items, total, clearCart,
     couponCode, couponType, couponValue, couponMin, applyCoupon, revalidateCoupon, removeCoupon,
-    couponBelowMin, discountAmount, totalAfterDiscount, refreshPrices,
+    couponBelowMin, discountAmount, totalAfterDiscount, refreshPrices, delivery, setDelivery,
   } = useCartStore();
+  const pickup = delivery === 'sucursal';
   const [priceNotice, setPriceNotice] = useState('');
   const shipCoupon = isShippingCoupon(couponCode);
   const couponText = couponLabel(couponType, couponValue);
@@ -125,12 +128,12 @@ export const CheckoutPage: React.FC = () => {
   const viewItems = isDemo ? demoItems : items;
   const subtotal = isDemo ? viewItems.reduce((s, i) => s + i.product.price * i.quantity, 0) : total();
 
-  // Productos (con cupón) + envío: $120 si no llega a $999, gratis desde $999
+  // Productos (con cupón) + entrega: domicilio $99 (gratis desde $999) · DiDi $70 CDMX · sucursal gratis
   const productsTotal = isDemo ? subtotal : (couponCode ? totalAfterDiscount() : total());
-  const shipDiscount = shipCoupon && !couponBelowMin() ? shippingCouponDiscount(couponType, couponValue, productsTotal) : 0;
-  const shipping = shippingFor(productsTotal, shipDiscount);
-  const finalTotal = orderTotal(productsTotal, shipDiscount);
-  const missingFree = missingForFreeShipping(productsTotal);
+  const shipDiscount = shipCoupon && !couponBelowMin() ? shippingCouponDiscount(couponType, couponValue, productsTotal, delivery) : 0;
+  const shipping = shippingFor(productsTotal, shipDiscount, delivery);
+  const finalTotal = orderTotal(productsTotal, shipDiscount, delivery);
+  const missingFree = missingForFreeShipping(productsTotal, delivery);
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(false);
@@ -272,7 +275,7 @@ export const CheckoutPage: React.FC = () => {
   // Un campo marcado se limpia solo en cuanto su valor ya es válido (también si lo llenó la búsqueda por CP)
   useEffect(() => {
     if (!Object.values(errors).some(Boolean)) return;
-    const now = validateShipping(form);
+    const now = validateShipping(form, pickup);
     const next: Partial<Record<FieldKey, string>> = {};
     (Object.keys(errors) as FieldKey[]).forEach((k) => { if (errors[k] && now[k]) next[k] = now[k]; });
     if (Object.keys(next).length !== Object.values(errors).filter(Boolean).length) setErrors(next);
@@ -282,7 +285,7 @@ export const CheckoutPage: React.FC = () => {
   const handleBlur = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
     const key = e.target.name as FieldKey;
     if (!e.target.value) return;
-    const msg = validateShipping(form)[key];
+    const msg = validateShipping(form, pickup)[key];
     setErrors(prev => ({ ...prev, [key]: msg }));
   };
   const fieldProps = (key: FieldKey) => ({
@@ -336,12 +339,17 @@ export const CheckoutPage: React.FC = () => {
       setError('Vista previa del admin: aquí no se puede pagar.');
       return;
     }
-    const found = validateShipping(form);
+    const found = validateShipping(form, pickup);
     setErrors(found);
     const firstBad = (Object.keys(found) as FieldKey[])[0];
     if (firstBad) {
       setError('Revisa los datos de envío marcados.');
       document.getElementById(`co-${firstBad}`)?.focus();
+      return;
+    }
+    if (delivery === 'didi' && !isCdmx(form.state)) {
+      setError('DiDi Entrega es solo para Ciudad de México. Elige envío a domicilio o recoger en sucursal.');
+      document.getElementById('co-delivery')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     if (!stripeRef.current || !elementsRef.current || payStatus !== 'ready') {
@@ -369,9 +377,17 @@ export const CheckoutPage: React.FC = () => {
 
       const order = await createOrder({
         customer_name: form.name, customer_email: form.email, customer_phone: form.phone,
-        customer_address: `${form.address}, ${form.neighborhood}`,
-        customer_neighborhood: form.neighborhood, customer_city: form.city,
-        customer_state: form.state, customer_zip: form.zip, customer_reference: form.reference,
+        ...(pickup
+          ? {
+              customer_address: `Recoger en ${PICKUP_BRANCH}`, customer_neighborhood: '', customer_city: 'Ciudad de México',
+              customer_state: 'CDMX', customer_zip: '', customer_reference: `Recoge en sucursal: ${PICKUP_ADDRESS}`,
+            }
+          : {
+              customer_address: `${form.address}, ${form.neighborhood}`,
+              customer_neighborhood: form.neighborhood, customer_city: form.city,
+              customer_state: form.state, customer_zip: form.zip, customer_reference: form.reference,
+            }),
+        delivery_method: delivery,
         items, total: finalTotal, status: 'pending',
         accepts_marketing: form.accepts_marketing,
         promoter_code: promoterCode || undefined,
@@ -390,6 +406,7 @@ export const CheckoutPage: React.FC = () => {
           orderId: order.id,
           amount: finalTotal,
           couponCode: appliedCoupon ?? null,
+          deliveryMethod: delivery,
           customerEmail: form.email,
         }),
       });
@@ -419,7 +436,9 @@ export const CheckoutPage: React.FC = () => {
             billing_details: {
               name: form.name, email: form.email,
               phone: form.phone.replace(/\D/g, '').slice(-10) || undefined,
-              address: { country: 'MX', postal_code: form.zip || undefined, state: form.state, city: form.city, line1: form.address },
+              address: pickup
+                ? { country: 'MX', state: 'CDMX', city: 'Ciudad de México', line1: PICKUP_ADDRESS }
+                : { country: 'MX', postal_code: form.zip || undefined, state: form.state, city: form.city, line1: form.address },
             },
           },
         },
@@ -519,50 +538,62 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="cv2__divider"><span>Domicilio en México</span></div>
+                <div className="cv2__divider" id="co-delivery"><span>Forma de entrega</span></div>
+                <DeliveryOptions value={delivery} onChange={setDelivery} productsTotal={productsTotal} state={form.state} name="co-delivery" />
 
-                <div className="cv2__grid-3">
-                  <div className="cv2__field">
-                    <label htmlFor="co-zip">Código postal <span aria-hidden="true">*</span>{isFetchingZip && <span className="cv2__field-hint"> · buscando…</span>}</label>
-                    <input id="co-zip" type="text" name="zip" value={form.zip} onChange={handleInputChange} placeholder="01000" maxLength={5} inputMode="numeric" autoComplete="postal-code" required {...fieldProps('zip')} />
-                    {fieldError('zip')}
+                {pickup ? (
+                  <div className="cv2__pickup">
+                    <strong>Recoges en {PICKUP_BRANCH}</strong>
+                    <span>{PICKUP_ADDRESS}. Te avisamos por correo y WhatsApp cuando tu pedido esté listo; lleva tu número de pedido.</span>
                   </div>
-                  <div className="cv2__field">
-                    <label htmlFor="co-state">Estado</label>
-                    <select id="co-state" name="state" value={form.state} onChange={handleInputChange} autoComplete="address-level1">
-                      {MEXICAN_STATES.map(s => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div className="cv2__field">
-                    <label htmlFor="co-city">Ciudad / municipio <span aria-hidden="true">*</span></label>
-                    <input id="co-city" type="text" name="city" value={form.city} onChange={handleInputChange} placeholder="Ciudad de México" autoComplete="address-level2" required {...fieldProps('city')} />
-                    {fieldError('city')}
-                  </div>
-                </div>
+                ) : (
+                  <>
+                  <div className="cv2__divider"><span>Domicilio en México</span></div>
 
-                <div className="cv2__grid-2">
-                  <div className="cv2__field">
-                    <label htmlFor="co-neighborhood">Colonia <span aria-hidden="true">*</span></label>
-                    {colonias.length > 0 ? (
-                      <select id="co-neighborhood" name="neighborhood" value={form.neighborhood} onChange={handleInputChange} {...fieldProps('neighborhood')}>
-                        {colonias.map(c => <option key={c} value={c}>{c}</option>)}
+                  <div className="cv2__grid-3">
+                    <div className="cv2__field">
+                      <label htmlFor="co-zip">Código postal <span aria-hidden="true">*</span>{isFetchingZip && <span className="cv2__field-hint"> · buscando…</span>}</label>
+                      <input id="co-zip" type="text" name="zip" value={form.zip} onChange={handleInputChange} placeholder="01000" maxLength={5} inputMode="numeric" autoComplete="postal-code" required {...fieldProps('zip')} />
+                      {fieldError('zip')}
+                    </div>
+                    <div className="cv2__field">
+                      <label htmlFor="co-state">Estado</label>
+                      <select id="co-state" name="state" value={form.state} onChange={handleInputChange} autoComplete="address-level1">
+                        {MEXICAN_STATES.map(s => <option key={s} value={s}>{s}</option>)}
                       </select>
-                    ) : (
-                      <input id="co-neighborhood" type="text" name="neighborhood" value={form.neighborhood} onChange={handleInputChange} placeholder="Escribe tu colonia" autoComplete="address-level3" required {...fieldProps('neighborhood')} />
-                    )}
-                    {fieldError('neighborhood')}
+                    </div>
+                    <div className="cv2__field">
+                      <label htmlFor="co-city">Ciudad / municipio <span aria-hidden="true">*</span></label>
+                      <input id="co-city" type="text" name="city" value={form.city} onChange={handleInputChange} placeholder="Ciudad de México" autoComplete="address-level2" required {...fieldProps('city')} />
+                      {fieldError('city')}
+                    </div>
                   </div>
-                  <div className="cv2__field">
-                    <label htmlFor="co-address">Calle y número <span aria-hidden="true">*</span></label>
-                    <input id="co-address" type="text" name="address" value={form.address} onChange={handleInputChange} placeholder="Av. Insurgentes Sur 1234, int. 5" autoComplete="street-address" required {...fieldProps('address')} />
-                    {fieldError('address')}
-                  </div>
-                </div>
 
-                <div className="cv2__field">
-                  <label htmlFor="co-reference">Referencias para el repartidor <span className="cv2__field-hint">(opcional)</span></label>
-                  <input id="co-reference" type="text" name="reference" value={form.reference} onChange={handleInputChange} placeholder="Ej. casa blanca con portón negro, entre calles…" />
-                </div>
+                  <div className="cv2__grid-2">
+                    <div className="cv2__field">
+                      <label htmlFor="co-neighborhood">Colonia <span aria-hidden="true">*</span></label>
+                      {colonias.length > 0 ? (
+                        <select id="co-neighborhood" name="neighborhood" value={form.neighborhood} onChange={handleInputChange} {...fieldProps('neighborhood')}>
+                          {colonias.map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      ) : (
+                        <input id="co-neighborhood" type="text" name="neighborhood" value={form.neighborhood} onChange={handleInputChange} placeholder="Escribe tu colonia" autoComplete="address-level3" required {...fieldProps('neighborhood')} />
+                      )}
+                      {fieldError('neighborhood')}
+                    </div>
+                    <div className="cv2__field">
+                      <label htmlFor="co-address">Calle y número <span aria-hidden="true">*</span></label>
+                      <input id="co-address" type="text" name="address" value={form.address} onChange={handleInputChange} placeholder="Av. Insurgentes Sur 1234, int. 5" autoComplete="street-address" required {...fieldProps('address')} />
+                      {fieldError('address')}
+                    </div>
+                  </div>
+
+                  <div className="cv2__field">
+                    <label htmlFor="co-reference">Referencias para el repartidor <span className="cv2__field-hint">(opcional)</span></label>
+                    <input id="co-reference" type="text" name="reference" value={form.reference} onChange={handleInputChange} placeholder="Ej. casa blanca con portón negro, entre calles…" />
+                  </div>
+                  </>
+                )}
 
                 <label className="cv2__checkbox">
                   <input
@@ -723,7 +754,7 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 )}
                 <div className={`cv2__summary-row ${shipping === 0 ? 'cv2__summary-row--discount' : ''}`}>
-                  <span>Envío</span>
+                  <span>Envío · {DELIVERY_INFO[delivery].title}</span>
                   <span>{shipping === 0 ? 'Gratis' : `$${shipping.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`}</span>
                 </div>
                 {missingFree > 0 && (
@@ -743,7 +774,7 @@ export const CheckoutPage: React.FC = () => {
               <div className="cv2__msi">💳 Tarjetas de crédito y débito</div>
 
               <ul className="cv2__benefits">
-                <li>🚚 Envío $120 · gratis en compras desde $999 MXN</li>
+                <li>🚚 Envío ${SHIPPING_COST} · gratis desde ${FREE_SHIPPING_FROM} · DiDi CDMX ${DIDI_COST} · sucursal gratis</li>
                 <li>🔒 Tu información está protegida</li>
                 <li>⚡ Pago procesado por Stripe</li>
               </ul>

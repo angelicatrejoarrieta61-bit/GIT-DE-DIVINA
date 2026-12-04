@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
-import { Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { SlidersHorizontal, X } from 'lucide-react';
 import { getCatalog, getStoreConfig } from '../lib/queries';
 import { getImageUrl, supabase } from '../lib/supabase';
 import { ProductCard } from '../components/ProductCard';
@@ -10,9 +11,62 @@ import './CollectionPage.css';
 
 const SITE_URL = 'https://www.divinastore.com.mx';
 
+/* ── Filtros del catálogo ── */
+type SortKey = 'relevancia' | 'precio-asc' | 'precio-desc' | 'descuento' | 'nombre' | 'nuevos';
+const SORTS: Record<SortKey, string> = {
+  relevancia: 'Destacados',
+  'precio-asc': 'Precio: menor a mayor',
+  'precio-desc': 'Precio: mayor a menor',
+  descuento: 'Mayor descuento',
+  nombre: 'Nombre A–Z',
+  nuevos: 'Más nuevos',
+};
+type PriceKey = 'p300' | 'p600' | 'p1000' | 'p1000plus';
+const PRICES: Record<PriceKey, { label: string; min: number; max: number }> = {
+  p300: { label: 'Hasta $300', min: 0, max: 300 },
+  p600: { label: '$300 – $600', min: 300, max: 600 },
+  p1000: { label: '$600 – $1,000', min: 600, max: 1000 },
+  p1000plus: { label: 'Más de $1,000', min: 1000, max: Infinity },
+};
+const inPrice = (price: number, k: PriceKey) => price >= PRICES[k].min && price < PRICES[k].max;
+const norm = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const discountPct = (p: Product) => (p.compare_price && p.compare_price > p.price ? Math.round((1 - p.price / p.compare_price) * 100) : 0);
+function countBy(list: Product[], key: (p: Product) => string): Array<[string, number]> {
+  const m = new Map<string, number>();
+  list.forEach(p => { const k = key(p); if (k) m.set(k, (m.get(k) || 0) + 1); });
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es'));
+}
+/** Disponibles siempre primero; dentro, el orden elegido. */
+function sortProducts(list: Product[], k: SortKey): Product[] {
+  const cmp: Record<SortKey, (a: Product, b: Product) => number> = {
+    relevancia: () => 0,
+    'precio-asc': (a, b) => a.price - b.price,
+    'precio-desc': (a, b) => b.price - a.price,
+    descuento: (a, b) => discountPct(b) - discountPct(a),
+    nombre: (a, b) => a.name.localeCompare(b.name, 'es'),
+    nuevos: (a, b) => String((b as { created_at?: string }).created_at || '').localeCompare(String((a as { created_at?: string }).created_at || '')),
+  };
+  return [...list].sort((a, b) => Number(Boolean(b.in_stock)) - Number(Boolean(a.in_stock)) || cmp[k](a, b));
+}
+
 export const CatalogPage: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
-  const [search, setSearch] = useState('');
+  // Filtros en la URL (?q=&tipo=&marca=&precio=&orden=&disp=1&oferta=1) para poder compartir o volver atrás
+  const [params, setParams] = useSearchParams();
+  const search = params.get('q') || '';
+  const tipo = params.get('tipo') || '';
+  const marca = params.get('marca') || '';
+  const precio = (params.get('precio') || '') as PriceKey | '';
+  const orden = (params.get('orden') || 'relevancia') as SortKey;
+  const soloDisp = params.get('disp') === '1';
+  const soloOferta = params.get('oferta') === '1';
+  const setParam = (k: string, v: string | null) => setParams(prev => {
+    const n = new URLSearchParams(prev);
+    if (v) n.set(k, v); else n.delete(k);
+    return n;
+  }, { replace: true });
+  const setSearch = (v: string) => setParam('q', v || null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<Record<string, string>>({});
 
@@ -44,10 +98,29 @@ export const CatalogPage: React.FC = () => {
     };
   }, []);
 
-  const filtered = products.filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    (p.brand ?? '').toLowerCase().includes(search.toLowerCase())
-  );
+  // Opciones que existen en el catálogo (con conteo)
+  const tipos = useMemo(() => countBy(products, p => p.collection?.name || ''), [products]);
+  const marcas = useMemo(() => countBy(products, p => (p.brand || '').trim()), [products]);
+
+  const filtered = useMemo(() => {
+    const q = norm(search);
+    const list = products.filter(p =>
+      (!q || norm(p.name).includes(q) || norm(p.brand || '').includes(q)) &&
+      (!tipo || (p.collection?.name || '') === tipo) &&
+      (!marca || (p.brand || '').trim() === marca) &&
+      (!precio || inPrice(p.price, precio)) &&
+      (!soloDisp || p.in_stock) &&
+      (!soloOferta || discountPct(p) >= 1)
+    );
+    return sortProducts(list, orden);
+  }, [products, search, tipo, marca, precio, soloDisp, soloOferta, orden]);
+
+  const activeFilters = [tipo, marca, precio, soloDisp ? '1' : '', soloOferta ? '1' : ''].filter(Boolean).length;
+  const clearFilters = () => setParams(prev => {
+    const n = new URLSearchParams(prev);
+    ['tipo', 'marca', 'precio', 'disp', 'oferta', 'q'].forEach(k => n.delete(k));
+    return n;
+  }, { replace: true });
 
   const catalogSchema = {
     '@context': 'https://schema.org',
@@ -177,18 +250,88 @@ export const CatalogPage: React.FC = () => {
         </div>
 
         <div className="page-width section-sm">
-          <div className="catalog-page__search">
-            <input
-              type="search"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Buscar por nombre o marca..."
-              className="input-dark catalog-page__search-input"
-              aria-label="Buscar productos en Divina Store MX"
-            />
-            <span className="catalog-page__search-count muted-text">
-              {filtered.length} productos · {filtered.filter(p => p.in_stock).length} disponibles
-            </span>
+          {/* Barra de filtros */}
+          <div className="catalog-filters" role="search">
+            <div className="catalog-filters__top">
+              <input
+                type="search"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Buscar por nombre o marca..."
+                className="input-dark catalog-page__search-input"
+                aria-label="Buscar productos en Divina Store MX"
+              />
+              <button type="button" className={`catalog-filters__toggle ${filtersOpen ? 'is-on' : ''}`} onClick={() => setFiltersOpen(v => !v)} aria-expanded={filtersOpen} aria-controls="catalog-filters-panel">
+                <SlidersHorizontal size={14} aria-hidden="true" /> Filtros{activeFilters ? <em>{activeFilters}</em> : null}
+              </button>
+              <label className="catalog-filters__sort">
+                <span>Ordenar</span>
+                <select value={orden} onChange={e => setParam('orden', e.target.value === 'relevancia' ? null : e.target.value)} aria-label="Ordenar productos">
+                  {(Object.keys(SORTS) as SortKey[]).map(k => <option key={k} value={k}>{SORTS[k]}</option>)}
+                </select>
+              </label>
+            </div>
+
+            <div id="catalog-filters-panel" className={`catalog-filters__panel ${filtersOpen ? 'is-open' : ''}`}>
+              {tipos.length > 0 && (
+                <div className="catalog-filters__group" role="group" aria-label="Tipo de producto">
+                  <span className="catalog-filters__label">Tipo</span>
+                  <div className="catalog-filters__chips">
+                    <button type="button" className={`catalog-chip ${!tipo ? 'is-on' : ''}`} aria-pressed={!tipo} onClick={() => setParam('tipo', null)}>Todos <em>{products.length}</em></button>
+                    {tipos.map(([name, n]) => (
+                      <button key={name} type="button" className={`catalog-chip ${tipo === name ? 'is-on' : ''}`} aria-pressed={tipo === name} onClick={() => setParam('tipo', tipo === name ? null : name)}>
+                        {name} <em>{n}</em>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="catalog-filters__group" role="group" aria-label="Precio">
+                <span className="catalog-filters__label">Precio</span>
+                <div className="catalog-filters__chips">
+                  {(Object.keys(PRICES) as PriceKey[]).map(k => (
+                    <button key={k} type="button" className={`catalog-chip ${precio === k ? 'is-on' : ''}`} aria-pressed={precio === k} onClick={() => setParam('precio', precio === k ? null : k)}>
+                      {PRICES[k].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="catalog-filters__row">
+                {marcas.length > 1 && (
+                  <label className="catalog-filters__select">
+                    <span className="catalog-filters__label">Marca</span>
+                    <select value={marca} onChange={e => setParam('marca', e.target.value || null)}>
+                      <option value="">Todas las marcas</option>
+                      {marcas.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}
+                    </select>
+                  </label>
+                )}
+                <label className="catalog-switch">
+                  <input type="checkbox" checked={soloDisp} onChange={e => setParam('disp', e.target.checked ? '1' : null)} />
+                  <span aria-hidden="true" /> Solo disponibles
+                </label>
+                <label className="catalog-switch">
+                  <input type="checkbox" checked={soloOferta} onChange={e => setParam('oferta', e.target.checked ? '1' : null)} />
+                  <span aria-hidden="true" /> En oferta
+                </label>
+              </div>
+            </div>
+
+            <div className="catalog-filters__status">
+              <span className="catalog-page__search-count muted-text">
+                {filtered.length} productos · {filtered.filter(p => p.in_stock).length} disponibles
+              </span>
+              {(activeFilters > 0 || search) && (
+                <div className="catalog-filters__active">
+                  {tipo && <button type="button" className="catalog-tag" onClick={() => setParam('tipo', null)}>{tipo} <X size={11} aria-hidden="true" /></button>}
+                  {marca && <button type="button" className="catalog-tag" onClick={() => setParam('marca', null)}>{marca} <X size={11} aria-hidden="true" /></button>}
+                  {precio && <button type="button" className="catalog-tag" onClick={() => setParam('precio', null)}>{PRICES[precio].label} <X size={11} aria-hidden="true" /></button>}
+                  {soloDisp && <button type="button" className="catalog-tag" onClick={() => setParam('disp', null)}>Disponibles <X size={11} aria-hidden="true" /></button>}
+                  {soloOferta && <button type="button" className="catalog-tag" onClick={() => setParam('oferta', null)}>En oferta <X size={11} aria-hidden="true" /></button>}
+                  <button type="button" className="catalog-filters__clear" onClick={clearFilters}>Limpiar todo</button>
+                </div>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -199,7 +342,8 @@ export const CatalogPage: React.FC = () => {
             </div>
           ) : filtered.length === 0 ? (
             <div className="catalog-page__empty">
-              <p>No se encontraron productos para "{search}"</p>
+              <p>{search ? `No se encontraron productos para "${search}"` : 'Ningún producto coincide con estos filtros.'}</p>
+              <button type="button" className="btn btn-outline" onClick={clearFilters} style={{ marginTop: 16 }}>Limpiar filtros</button>
             </div>
           ) : (
             <div className="catalog-page__grid">

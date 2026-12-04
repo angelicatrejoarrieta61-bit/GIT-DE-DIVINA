@@ -3,9 +3,10 @@ import { useCartStore } from '../store/cartStore';
 import { Link, useNavigate } from 'react-router-dom';
 import { getImageUrl } from '../lib/supabase';
 import { getProducts } from '../lib/queries';
-import { shippingFor, orderTotal, missingForFreeShipping, shippingCouponDiscount, FREE_SHIPPING_FROM } from '../lib/shipping';
+import { shippingFor, orderTotal, missingForFreeShipping, shippingCouponDiscount, FREE_SHIPPING_FROM, DELIVERY_INFO } from '../lib/shipping';
+import { DeliveryOptions } from './DeliveryOptions';
 import type { Product } from '../types';
-import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
+import { ChevronRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import './CartDrawer.css';
 import { analyticsItems, trackEvent } from '../lib/analytics';
 import { couponLabel, isShippingCoupon } from '../lib/coupons';
@@ -109,10 +110,21 @@ export const CartDrawer: React.FC = () => {
 
   const cartTotal = total();
   const productsTotal = couponCode ? totalAfterDiscount() : cartTotal;
-  const shipDiscount = shipCoupon && !belowMin ? shippingCouponDiscount(couponType, couponValue, productsTotal) : 0;
-  const shipping = shippingFor(productsTotal, shipDiscount);
-  const grandTotal = orderTotal(productsTotal, shipDiscount);
-  const missingFree = missingForFreeShipping(productsTotal);
+  const delivery = useCartStore(s => s.delivery);
+  const setDelivery = useCartStore(s => s.setDelivery);
+  const [shipOpen, setShipOpen] = useState(false);
+  const shipDiscount = shipCoupon && !belowMin ? shippingCouponDiscount(couponType, couponValue, productsTotal, delivery) : 0;
+  const shipping = shippingFor(productsTotal, shipDiscount, delivery);
+  const grandTotal = orderTotal(productsTotal, shipDiscount, delivery);
+  const missingFree = missingForFreeShipping(productsTotal, delivery);
+  // Escape cierra primero las opciones de entrega
+  useEffect(() => {
+    if (!shipOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setShipOpen(false); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [shipOpen]);
+  useEffect(() => { if (!isOpen) setShipOpen(false); }, [isOpen]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('es-MX', {
@@ -305,10 +317,19 @@ export const CartDrawer: React.FC = () => {
                 <span>-{formatCurrency(shipDiscount)}</span>
               </div>
             )}
-            <div className={`cart-drawer__row-item ${shipping === 0 && !shipDiscount ? 'discount' : ''}`}>
-              <span>Envío:</span>
+            <button
+              type="button"
+              className={`cart-drawer__row-item cart-drawer__ship-row ${shipping === 0 && !shipDiscount ? 'discount' : ''}`}
+              onClick={() => setShipOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={shipOpen}
+            >
+              <span className="cart-drawer__ship-label">
+                Envío: <em>{DELIVERY_INFO[delivery].title}</em>
+                <u>Cambiar <ChevronRight size={11} aria-hidden="true" /></u>
+              </span>
               <span>{shipDiscount > 0 ? formatCurrency(shipping + shipDiscount) : shipping === 0 ? 'Gratis' : formatCurrency(shipping)}</span>
-            </div>
+            </button>
             {missingFree > 0 && (
               <p className="cart-drawer__ship-hint">
                 Te faltan <strong>{formatCurrency(missingFree)}</strong> para envío gratis
@@ -332,6 +353,22 @@ export const CartDrawer: React.FC = () => {
             <button type="button" onClick={closeCart} className="btn-continue-shopping">
               Seguir comprando
             </button>
+          </div>
+        )}
+        {/* Opciones de entrega (modal dentro del carrito) */}
+        {shipOpen && (
+          <div className="cart-ship" role="dialog" aria-modal="true" aria-labelledby="cart-ship-title" onClick={() => setShipOpen(false)}>
+            <div className="cart-ship__panel" onClick={e => e.stopPropagation()}>
+              <div className="cart-ship__head">
+                <h3 id="cart-ship-title">Opciones de envío</h3>
+                <button type="button" className="cart-drawer__close" onClick={() => setShipOpen(false)} aria-label="Cerrar opciones de envío"><X size={14} aria-hidden="true" /></button>
+              </div>
+              <DeliveryOptions value={delivery} onChange={(m) => setDelivery(m)} productsTotal={productsTotal} name="cart-delivery" />
+              <p className="cart-ship__note">Envío a domicilio gratis desde {formatCurrency(FREE_SHIPPING_FROM)}. DiDi solo en CDMX.</p>
+              <button type="button" className="btn-checkout-main cart-ship__ok" onClick={() => setShipOpen(false)}>
+                Listo · Total {formatCurrency(grandTotal)}
+              </button>
+            </div>
           </div>
         )}
       </aside>

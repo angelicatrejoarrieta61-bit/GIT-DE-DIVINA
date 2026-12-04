@@ -28,6 +28,11 @@ export const STORAGE_BUCKET: string;
 export const SHIPPING_ACTIVE: boolean;
 export const SHIPPING_COST: number;
 export const FREE_SHIPPING_FROM: number;
+export const DIDI_COST: number;
+export const PICKUP_BRANCH: string;
+export const PICKUP_ADDRESS: string;
+export const DELIVERY_METHODS: string[];
+export function deliveryCost(method: string, productsSubtotal: number): number;
 export const HOME_TITLE: string;
 export const HOME_DESCRIPTION: string;
 

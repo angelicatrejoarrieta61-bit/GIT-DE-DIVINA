@@ -4,7 +4,9 @@
  * El formulario de tarjeta vive en el checkout de Divina (Stripe.js lo pinta en un iframe seguro:
  * la tarjeta nunca pasa por nuestro servidor). El banco pide 3-D Secure ahí mismo, en un modal.
  *
- * POST { action: 'create', orderId, amount, couponCode?, customerEmail? }
+ * POST { action: 'create', orderId, amount, couponCode?, deliveryMethod?, customerEmail? }
+ *   deliveryMethod: 'envio' ($99, gratis desde $999) · 'didi' ($70, solo CDMX) · 'sucursal' ($0). Manda la columna
+ *   orders.delivery_method; el valor del navegador solo se usa si la columna no existe o viene vacía.
  *   El servidor recalcula el total con precios de la base y crea el PaymentIntent (MXN, solo tarjeta).
  *   Devuelve { client_secret, payment_intent, amount }. El navegador confirma el pago con Stripe.js.
  *   409 { code: 'price_changed' | 'unavailable' | 'already_paid' }   Igual que antes con Clip.
@@ -32,7 +34,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { SHIPPING_COST, FREE_SHIPPING_FROM, SHIPPING_ACTIVE } from '../src/lib/seoRules.js';
+import { DELIVERY_METHODS, deliveryCost } from '../src/lib/seoRules.js';
 
 /** Sin parseo automático: el webhook necesita los bytes EXACTOS que manda Stripe para validar la firma. */
 export const config = { api: { bodyParser: false } };
@@ -118,7 +120,7 @@ type CheckoutCheck =
  * El servidor recalcula el total con los precios ACTUALES de la base, el cupón validado y la regla de envío,
  * y confirma que cada producto se pueda vender. Nunca se cobra lo que diga el navegador.
  */
-async function verifyCheckout(db: any, orderId: string, clientAmount: number, couponHint: unknown): Promise<CheckoutCheck> {
+async function verifyCheckout(db: any, orderId: string, clientAmount: number, couponHint: unknown, deliveryHint?: unknown): Promise<CheckoutCheck> {
     const { data: order, error } = await db.from('orders').select('*').eq('id', orderId).maybeSingle();
     if (error || !order) return { ok: false, status: 404, body: { error: 'No se encontró la orden. Recarga la página.' } };
     if (PAID.includes(String(order.status))) {
@@ -159,7 +161,14 @@ async function verifyCheckout(db: any, orderId: string, clientAmount: number, co
         else if (type) discount = r2(Math.min(type === 'percent' ? subtotal * Math.min(value, 100) / 100 : value, subtotal));
     }
     const products = r2(subtotal - discount);
-    const baseShip = !SHIPPING_ACTIVE || products <= 0 || products >= FREE_SHIPPING_FROM ? 0 : SHIPPING_COST;
+    // Forma de entrega: la del pedido; si la columna no existe o viene vacía, la que eligió la clienta en el carrito
+    const valid = (v: unknown): v is string => typeof v === 'string' && DELIVERY_METHODS.includes(v);
+    const method = valid(order.delivery_method) ? order.delivery_method : valid(deliveryHint) ? deliveryHint : 'envio';
+    if (method === 'didi' && !/^(cdmx|ciudad de m[eé]xico|distrito federal|df)$/i.test(String(order.customer_state || '').trim())) {
+        return { ok: false, status: 409, body: { error: 'DiDi Entrega es solo para Ciudad de México. Elige envío a domicilio o recoger en sucursal.', code: 'delivery_area' } };
+    }
+    if ('delivery_method' in order && !order.delivery_method) await db.from('orders').update({ delivery_method: method }).eq('id', orderId);
+    const baseShip = deliveryCost(method, products);
     const shipDisc = shipType && baseShip > 0 && shipValue > 0
         ? r2(Math.min(shipType === 'percent' ? baseShip * Math.min(shipValue, 100) / 100 : shipValue, baseShip)) : 0;
     const shipping = r2(baseShip - shipDisc);
@@ -315,12 +324,12 @@ async function cancelUnpaid(db: any, orderId: string, note: string) {
 /* ───────────────────────── Acciones ───────────────────────── */
 
 async function handleCreate(req: VercelRequest, res: VercelResponse, db: any, body: any) {
-    const { orderId, amount, couponCode, customerEmail } = body || {};
+    const { orderId, amount, couponCode, customerEmail, deliveryMethod } = body || {};
     if (!UUID_RE.test(String(orderId || '')) || !Number(amount)) {
         return res.status(400).json({ error: 'Faltan datos del pedido. Recarga la página.' });
     }
 
-    const check = await verifyCheckout(db, String(orderId), Number(amount), couponCode).catch((e): CheckoutCheck => {
+    const check = await verifyCheckout(db, String(orderId), Number(amount), couponCode, deliveryMethod).catch((e): CheckoutCheck => {
         console.error('[stripe] verifyCheckout:', e?.message);
         return { ok: false, status: 500, body: { error: 'No se pudo confirmar el total. Intenta de nuevo.' } };
     });

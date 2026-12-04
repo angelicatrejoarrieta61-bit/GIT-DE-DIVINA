@@ -4,6 +4,7 @@ import type { CartItem, Product } from '../types';
 import { validateCoupon, couponDiscount, isShippingCoupon, type CouponType } from '../lib/coupons';
 import { supabase } from '../lib/supabase';
 import { trackProductEvent } from '../lib/productEvents';
+import { DEFAULT_DELIVERY, type DeliveryMethod } from '../lib/shipping';
 
 interface CartStore {
   items: CartItem[];
@@ -36,6 +37,10 @@ interface CartStore {
   couponBelowMin: () => boolean;
   discountAmount: () => number;
   totalAfterDiscount: () => number;
+
+  /** Forma de entrega elegida en el carrito (envío $99 · DiDi $70 CDMX · sucursal gratis). Se guarda en el navegador. */
+  delivery: DeliveryMethod;
+  setDelivery: (method: DeliveryMethod) => void;
 }
 
 const NO_COUPON = { couponCode: null, couponType: 'percent' as CouponType, couponValue: 0, couponMin: 0 };
@@ -46,6 +51,8 @@ export const useCartStore = create<CartStore>()(
       items: [],
       isOpen: false,
       ...NO_COUPON,
+      delivery: DEFAULT_DELIVERY,
+      setDelivery: (method) => set({ delivery: method }),
 
       addItem: (product, variant) => {
         trackProductEvent(product.id, 'add_to_cart');
