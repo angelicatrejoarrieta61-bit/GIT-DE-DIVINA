@@ -126,6 +126,7 @@ async function pickupAddress(db: Db): Promise<string> {
  *        WA_TEMPLATE (por defecto aviso_pedido) · WA_TEMPLATE_LANG (por defecto es_MX) · WA_API_VERSION (v23.0)
  *        Plantilla de Utilidad con 3 variables: {{1}} número de pedido · {{2}} total · {{3}} piezas y cliente.
  *        Con WA_TEMPLATE=hello_world (plantilla de prueba de Meta, en_US) se manda sin variables.
+ *        La plantilla lleva encabezado de Imagen fija (public/aviso-pedido.png). WA_HEADER=ninguno si tu plantilla no tiene imagen.
  *   GREENAPI_ID + GREENAPI_TOKEN + WHATSAPP_TO   → WhatsApp (Green-API, plan Developer gratis)
  *        GREENAPI_URL opcional (el "apiUrl" de la consola; por defecto https://api.green-api.com)
  *   CALLMEBOT_PHONE + CALLMEBOT_APIKEY           → WhatsApp (CallMeBot, cuando tenga lugares)
@@ -137,6 +138,9 @@ async function pickupAddress(db: Db): Promise<string> {
 type AlertResult = { canal: string; ok: boolean; detalle?: string };
 /** Valores de la plantilla de WhatsApp (Meta no acepta saltos de línea ni tabs en las variables). */
 type AlertFields = { pedido: string; total: string; detalle: string };
+
+/** Imagen fija del encabezado del WhatsApp ("Tienes un nuevo pedido"): public/aviso-pedido.png. Se puede cambiar con WA_HEADER_IMAGE. */
+const ALERT_IMAGE = String(process.env.WA_HEADER_IMAGE || 'https://www.divinastore.com.mx/aviso-pedido.png').trim();
 
 const oneLine = (v: string, max = 120) => String(v || '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max) || '—';
 
@@ -169,10 +173,15 @@ async function pushAlert(text: string, link: string, fields?: AlertFields): Prom
     const f = fields ?? { pedido: 'prueba', total: '$0', detalle: oneLine(text) };
     const template: Record<string, unknown> = { name, language: { code: lang } };
     if (!isHello) {
-      template.components = [{
+      const components: Array<Record<string, unknown>> = [];
+      if (String(process.env.WA_HEADER || '').trim().toLowerCase() !== 'ninguno') {
+        components.push({ type: 'header', parameters: [{ type: 'image', image: { link: ALERT_IMAGE } }] });
+      }
+      components.push({
         type: 'body',
         parameters: [oneLine(f.pedido, 30), oneLine(f.total, 30), oneLine(f.detalle)].map((t) => ({ type: 'text', text: t })),
-      }];
+      });
+      template.components = components;
     }
     jobs.push(call('whatsapp-meta', `https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(waPhoneId)}/messages`, {
       method: 'POST',
@@ -447,7 +456,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.setHeader('Cache-Control', 'no-store');
     if (!await hasAdminSession(req)) return res.status(401).json({ ok: false, error: 'Se requiere una sesión de administrador.' });
     const results = await pushAlert('✅ Prueba de avisos de Divina Store. Así te llegará cada venta pagada.', ADMIN_URL, {
-      pedido: '#PRUEBA', total: '$1,234.00', detalle: '2 piezas · Cliente de prueba · Ciudad de México',
+      pedido: '#PRUEBA', total: '$1,234.00 MXN', detalle: '2 piezas · Cliente de prueba · Ciudad de México',
     });
     if (!results.length) return res.status(200).json({ ok: false, error: 'No hay ningún canal configurado en Vercel (faltan variables o falta Redeploy).', results });
     return res.status(200).json({ ok: results.some((r) => r.ok), results });
