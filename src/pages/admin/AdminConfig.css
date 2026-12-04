@@ -96,3 +96,33 @@
   overflow: hidden;
   background: #070707;
 }
+
+
+/* ── Inicio: bloques del Home (hm-) ── */
+.hm-panel { display: flex; flex-direction: column; gap: 10px; }
+.hm-title { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: .01em; background: var(--adm-title-grad, linear-gradient(100deg, #fff, #c9e38a)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.hm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hm-item { display: flex; align-items: stretch; gap: 6px; }
+.hm-arrows { display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.hm-arrows button { display: grid; place-items: center; width: 24px; height: 22px; border: 1px solid rgba(255,255,255,.1); border-radius: 6px; background: transparent; color: var(--c-lime, #c4fc15); cursor: pointer; transition: background .15s, border-color .15s; }
+.hm-arrows button:hover:not(:disabled) { background: rgba(196,252,21,.1); border-color: rgba(196,252,21,.4); }
+.hm-arrows button:disabled { color: rgba(255,255,255,.18); cursor: default; }
+.hm-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; background: rgba(255,255,255,.02); color: #fff; text-align: left; font: inherit; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
+.hm-open:hover { border-color: rgba(196,252,21,.45); background: rgba(196,252,21,.05); }
+.hm-open:active { transform: translateY(1px); }
+.hm-num { width: 18px; font-size: 11px; font-weight: 800; color: rgba(255,255,255,.35); font-variant-numeric: tabular-nums; text-align: center; }
+.hm-ico { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: rgba(196,252,21,.1); color: var(--c-lime, #c4fc15); flex: none; }
+.hm-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hm-text strong { font-size: 14px; }
+.hm-text small { font-size: 11.5px; color: rgba(255,255,255,.48); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-chev { color: rgba(255,255,255,.35); flex: none; transition: transform .15s, color .15s; }
+.hm-open:hover .hm-chev { color: var(--c-lime, #c4fc15); transform: translateX(2px); }
+.hm-tabs { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
+.hm-back { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 9px 0 5px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: transparent; color: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.hm-back:hover { border-color: rgba(196,252,21,.5); color: var(--c-lime, #c4fc15); }
+.hm-tabs__row { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; background: rgba(255,255,255,.02); }
+.hm-tabs__row button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: rgba(255,255,255,.55); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.hm-tabs__row button:hover { color: #fff; }
+.hm-tabs__row button.is-on { background: rgba(196,252,21,.14); color: var(--c-lime, #c4fc15); }
+.hm-open:focus-visible, .hm-arrows button:focus-visible, .hm-back:focus-visible, .hm-tabs__row button:focus-visible { outline: 2px solid var(--c-lime, #c4fc15); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .hm-open, .hm-chev { transition: none; } }

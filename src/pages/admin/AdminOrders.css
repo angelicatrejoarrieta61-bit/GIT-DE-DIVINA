@@ -5,7 +5,7 @@
   --o-text: var(--adm-text, rgba(255,255,255,.86));
   --o-muted: var(--adm-muted, rgba(255,255,255,.55));
   --o-accent: var(--adm-accent, #c4fc15);
-  --o-title: var(--adm-title, #fdc656);
+  --o-title: var(--adm-title, #dfe7cf);
   --o-danger: #ff8a8a;
   --o-ok: #7ee2a0; --o-warn: #ffcc66; --o-info: #7cc4ff; --o-done: #c9a3ff; --o-bad: #ff8a8a;
   --o-surface: rgba(255,255,255,.03);
@@ -21,7 +21,7 @@
 
 /* Encabezado */
 .ord-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.ord-title { margin: 0; font-size: 22px; font-weight: 800; color: var(--o-title); letter-spacing: .01em; }
+.ord-title { margin: 0; font-size: 22px; font-weight: 800; color: #fff; letter-spacing: .01em; background: var(--adm-title-grad, linear-gradient(100deg, #fff, #c9e38a)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .ord-sub { margin: 2px 0 0; font-size: 12px; color: var(--o-muted); }
 .ord-sub strong { color: var(--o-text); font-weight: 600; }
 .ord-head__actions { display: flex; gap: 6px; }

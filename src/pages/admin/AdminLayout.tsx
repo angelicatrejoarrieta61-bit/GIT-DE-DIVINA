@@ -2,13 +2,15 @@
  * AdminLayout.tsx — Armazón del panel de administración (v1.3)
  * Menú por grupos plegables, secciones reales (colección o página),
  * guardado contextual y menú móvil.
+ * Tu tienda (3-dic-2026): subgrupos Sitio · Colecciones · Páginas; el orden de Inicio se edita en su panel
+ * (AdminConfig); "Añadir" abre un globo pequeño junto al botón y crea una colección con el formato de Cremas Faciales.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, ClipboardList, HeartHandshake, Package, Search, Mail, Megaphone, PenLine,
   Settings, Home, LayoutTemplate, FileText, Users, ChevronDown, Plus, ExternalLink, LogOut, Save, Menu, X,
-  Trash2, ArrowUp, ArrowDown, Check, Info, Phone, ShoppingCart, TicketPercent, Bot, Lightbulb, type LucideIcon,
+  Trash2, Check, Info, Phone, ShoppingCart, TicketPercent, Bot, Lightbulb, Layers, type LucideIcon,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import './AdminLayout.css';
@@ -30,22 +32,19 @@ export interface AdminPatchDetail {
 
 const ADMIN_VERSION = 'v1.3';
 const NAV_STATE_KEY = 'divina_admin_nav_groups';
-const HOME_PARTS = ['home-hero', 'home-best-sellers', 'home-segmentos', 'home-footer'];
-const HOME_LABELS: Record<string, string> = {
-  'home-hero': 'Hero y tarjeta cristalina',
-  'home-best-sellers': 'Productos más vendidos',
-  'home-segmentos': 'Segmentos',
-  'home-footer': 'Footer',
-};
-const BUILT_IN_SECTIONS: Array<{ key: string; label: string; icon: LucideIcon }> = [
-  { key: 'cremas-faciales', label: 'Cremas Faciales', icon: LayoutTemplate },
-  { key: 'limpiadores', label: 'Limpiadores', icon: LayoutTemplate },
-  { key: 'fotoprotectores', label: 'Fotoprotectores', icon: LayoutTemplate },
-  { key: 'grooming', label: 'Grooming', icon: LayoutTemplate },
-  { key: 'catalogo', label: 'Catálogo', icon: LayoutTemplate },
-  { key: 'quienes-somos', label: 'Quiénes Somos', icon: Info },
+/** Colecciones fijas (mismo formato de página que Cremas Faciales) y páginas fijas. */
+const BUILT_IN_COLLECTIONS: Array<{ key: string; label: string }> = [
+  { key: 'cremas-faciales', label: 'Cremas Faciales' },
+  { key: 'limpiadores', label: 'Limpiadores' },
+  { key: 'fotoprotectores', label: 'Fotoprotectores' },
+  { key: 'grooming', label: 'Grooming' },
+  { key: 'catalogo', label: 'Catálogo completo' },
+];
+const BUILT_IN_PAGES: Array<{ key: string; label: string; icon: LucideIcon }> = [
+  { key: 'quienes-somos', label: 'Quiénes somos', icon: Info },
   { key: 'contacto', label: 'Contacto', icon: Phone },
 ];
+const BUILT_IN_SECTIONS = [...BUILT_IN_COLLECTIONS, ...BUILT_IN_PAGES];
 const RESERVED_KEYS = new Set([
   'home', 'inicio', 'site-general', 'products-config', 'clip-payments', 'footer', 'checkout', 'blog', 'admin',
   ...BUILT_IN_SECTIONS.map((s) => s.key),
@@ -80,7 +79,6 @@ export const AdminLayout: React.FC = () => {
   const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [customSections, setCustomSections] = useState<CustomSection[]>([]);
-  const [homeOrder, setHomeOrder] = useState<string[]>(HOME_PARTS);
   const [closed, setClosed] = useState<Record<string, boolean>>(readGroups);
   const [menuOpen, setMenuOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -90,7 +88,7 @@ export const AdminLayout: React.FC = () => {
 
   const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const currentSection = query.get('section') || '';
-  const currentPart = query.get('part') || '';
+  const addBtnRef = React.useRef<HTMLButtonElement>(null);
   const onConfig = location.pathname === '/admin/config';
 
   const notify = useCallback((t: Toast) => {
@@ -127,7 +125,7 @@ export const AdminLayout: React.FC = () => {
   // ── Datos del menú ─────────────────────────────────────────
   useEffect(() => {
     void (async () => {
-      const { data } = await supabase.from('store_config').select('key,value').in('key', ['admin_custom_sections', 'home_layout_order']);
+      const { data } = await supabase.from('store_config').select('key,value').in('key', ['admin_custom_sections']);
       const map = Object.fromEntries((data ?? []).map((r) => [r.key, r.value as string]));
       if (map.admin_custom_sections) {
         try {
@@ -135,32 +133,8 @@ export const AdminLayout: React.FC = () => {
           if (Array.isArray(parsed)) setCustomSections(parsed.filter((x) => x?.key && x?.label));
         } catch { setCustomSections([]); }
       }
-      if (map.home_layout_order) {
-        const legacy: Record<string, string> = { hero: 'home-hero', products: 'home-best-sellers', categories: 'home-segmentos', footer: 'home-footer' };
-        const mapped = map.home_layout_order.split(',').filter(Boolean).map((p) => legacy[p] ?? p).filter((p) => HOME_PARTS.includes(p));
-        HOME_PARTS.forEach((d) => { if (!mapped.includes(d)) mapped.push(d); });
-        setHomeOrder(mapped);
-      }
     })();
   }, []);
-
-  // ── Home: orden de bloques ─────────────────────────────────
-  const notifyPreviewOrder = (newOrder: string[]) => {
-    const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="Vista previa tienda"]');
-    iframe?.contentWindow?.postMessage({ type: 'ADMIN_PREVIEW_UPDATE', payload: { home_layout_order: newOrder.join(',') } }, window.location.origin);
-  };
-
-  const moveHomeSection = async (index: number, move: number) => {
-    if (index + move < 0 || index + move >= homeOrder.length) return;
-    const newOrder = [...homeOrder];
-    [newOrder[index], newOrder[index + move]] = [newOrder[index + move], newOrder[index]];
-    setHomeOrder(newOrder);
-    const value = newOrder.join(',');
-    await supabase.from('store_config').upsert({ key: 'home_layout_order', value }, { onConflict: 'key' });
-    emitPatch({ configs: { home_layout_order: value } });
-    notifyPreviewOrder(newOrder);
-    window.dispatchEvent(new Event('admin-manual-save'));
-  };
 
   // ── Secciones personalizadas ───────────────────────────────
   const persistSections = async (next: CustomSection[]) => {
@@ -230,7 +204,7 @@ export const AdminLayout: React.FC = () => {
 
     emitPatch(patch);
     setAddOpen(false);
-    notify({ kind: 'ok', text: `${input.type === 'collection' ? 'Colección' : 'Página'} "${name}" creada.${menuNote}` });
+    notify({ kind: 'ok', text: `${input.type === 'collection' ? 'Página' : 'Página de información'} "${name}" creada con el formato de Cremas Faciales.${menuNote}` });
     navigate(`/admin/config?section=${key}`);
     return null;
   };
@@ -332,6 +306,26 @@ export const AdminLayout: React.FC = () => {
 
   const showSave = onConfig && currentSection !== 'clip-payments';
 
+  /** Sección creada con "Añadir": enlace + borrar con confirmación en línea. */
+  const renderCustom = (s: CustomSection) => (
+    <div key={s.key} className="adm-custom">
+      {confirmRemove === s.key ? (
+        <div className="adm-confirm">
+          <span>¿Eliminar "{s.label}"?</span>
+          <button type="button" className="adm-confirm__yes" onClick={() => void removeSection(s)}>Sí</button>
+          <button type="button" onClick={() => setConfirmRemove(null)}>No</button>
+        </div>
+      ) : (
+        <>
+          <NavItem to={`/admin/config?section=${s.key}`} icon={s.type === 'page' ? FileText : LayoutTemplate} label={s.label} active={isSection(s.key)} />
+          <button type="button" className="adm-custom__del" onClick={() => setConfirmRemove(s.key)} aria-label={`Eliminar ${s.label}`} title="Eliminar sección">
+            <Trash2 size={13} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="admin-layout">
       {/* Barra superior (solo móvil) */}
@@ -381,54 +375,27 @@ export const AdminLayout: React.FC = () => {
             closed={!!closed.tienda}
             onToggle={toggleGroup}
             action={(
-              <button type="button" className="adm-add" onClick={() => setAddOpen(true)} title="Añadir una colección o una página de información">
+              <button ref={addBtnRef} type="button" className={`adm-add ${addOpen ? 'is-on' : ''}`} onClick={() => setAddOpen((v) => !v)} aria-expanded={addOpen} aria-haspopup="dialog" title="Añadir una colección nueva (mismo formato que Cremas Faciales)">
                 <Plus size={12} strokeWidth={3} aria-hidden="true" /> Añadir
               </button>
             )}
           >
+            <NavSub title="Sitio" />
             <NavItem to="/admin/config?section=site-general" icon={Settings} label="General del sitio" active={isSection('site-general') || (onConfig && !currentSection)} />
-            <NavItem to="/admin/config?section=home&part=home-order" icon={Home} label="Home / Inicio" active={isSection('home')} />
-
-            {isSection('home') && (
-              <div className="adm-sub">
-                {homeOrder.map((part, idx) => (
-                  <div key={part} className={`adm-sub__row ${currentPart === part ? 'is-active' : ''}`}>
-                    <span className="adm-sub__arrows">
-                      <button type="button" onClick={() => void moveHomeSection(idx, -1)} disabled={idx === 0} aria-label={`Subir ${HOME_LABELS[part]}`}><ArrowUp size={11} /></button>
-                      <button type="button" onClick={() => void moveHomeSection(idx, 1)} disabled={idx === homeOrder.length - 1} aria-label={`Bajar ${HOME_LABELS[part]}`}><ArrowDown size={11} /></button>
-                    </span>
-                    <Link to={`/admin/config?section=home&part=${part}`}>{idx + 1}. {HOME_LABELS[part] ?? part}</Link>
-                  </div>
-                ))}
-              </div>
-            )}
-
+            <NavItem to="/admin/config?section=home&part=home-order" icon={Home} label="Inicio" active={isSection('home')} />
             <NavItem to="/admin/config?section=checkout" icon={ShoppingCart} label="Checkout (pago)" active={isSection('checkout')} />
 
-            {BUILT_IN_SECTIONS.map((s) => (
-              <React.Fragment key={s.key}>
-                <NavItem to={`/admin/config?section=${s.key}`} icon={s.icon} label={s.label} active={isSection(s.key)} />
-              </React.Fragment>
+            <NavSub title="Colecciones" count={BUILT_IN_COLLECTIONS.length + customSections.filter((s) => s.type !== 'page').length} />
+            {BUILT_IN_COLLECTIONS.map((s) => (
+              <React.Fragment key={s.key}><NavItem to={`/admin/config?section=${s.key}`} icon={Layers} label={s.label} active={isSection(s.key)} /></React.Fragment>
             ))}
+            {customSections.filter((s) => s.type !== 'page').map((s) => renderCustom(s))}
 
-            {customSections.map((s) => (
-              <div key={s.key} className="adm-custom">
-                {confirmRemove === s.key ? (
-                  <div className="adm-confirm">
-                    <span>¿Eliminar "{s.label}"?</span>
-                    <button type="button" className="adm-confirm__yes" onClick={() => void removeSection(s)}>Sí</button>
-                    <button type="button" onClick={() => setConfirmRemove(null)}>No</button>
-                  </div>
-                ) : (
-                  <>
-                    <NavItem to={`/admin/config?section=${s.key}`} icon={s.type === 'page' ? FileText : LayoutTemplate} label={s.label} active={isSection(s.key)} />
-                    <button type="button" className="adm-custom__del" onClick={() => setConfirmRemove(s.key)} aria-label={`Eliminar ${s.label}`} title="Eliminar sección">
-                      <Trash2 size={13} />
-                    </button>
-                  </>
-                )}
-              </div>
+            <NavSub title="Páginas" />
+            {BUILT_IN_PAGES.map((s) => (
+              <React.Fragment key={s.key}><NavItem to={`/admin/config?section=${s.key}`} icon={s.icon} label={s.label} active={isSection(s.key)} /></React.Fragment>
             ))}
+            {customSections.filter((s) => s.type === 'page').map((s) => renderCustom(s))}
           </NavGroup>
 
           <NavGroup id="sistema" title="Sistema" closed={!!closed.sistema} onToggle={toggleGroup}>
@@ -453,7 +420,7 @@ export const AdminLayout: React.FC = () => {
         <Outlet />
       </main>
 
-      {addOpen && <AddSectionModal onClose={() => setAddOpen(false)} onCreate={createSection} />}
+      {addOpen && <AddSectionPopover anchor={addBtnRef} onClose={() => setAddOpen(false)} onCreate={(name, inMenu) => createSection({ name, type: 'collection', inMenu })} />}
       {toast && <div className={`adm-toast adm-toast--${toast.kind}`} role="status">{toast.text}</div>}
     </div>
   );
@@ -466,6 +433,14 @@ function NavItem({ to, icon: Icon, label, active }: { to: string; icon?: LucideI
       {Icon && <Icon size={15} strokeWidth={2} aria-hidden="true" />}
       <span>{label}</span>
     </Link>
+  );
+}
+
+function NavSub({ title, count }: { title: string; count?: number }) {
+  return (
+    <div className="adm-navsub" role="presentation">
+      <span>{title}</span>{typeof count === 'number' && <em>{count}</em>}
+    </div>
   );
 }
 
@@ -486,74 +461,85 @@ function NavGroup({ id, title, closed, onToggle, action, children }: {
   );
 }
 
-// ─── Modal: añadir sección ───────────────────────────────────
-function AddSectionModal({ onClose, onCreate }: {
+// ─── Globo: añadir sección (colección con el formato de Cremas Faciales) ───
+function AddSectionPopover({ anchor, onClose, onCreate }: {
+  anchor: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
-  onCreate: (input: { name: string; type: SectionType; inMenu: boolean }) => Promise<string | null>;
+  onCreate: (name: string, inMenu: boolean) => Promise<string | null>;
 }) {
   const [name, setName] = useState('');
-  const [type, setType] = useState<SectionType>('collection');
   const [inMenu, setInMenu] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; up: boolean } | null>(null);
+  const panelRef = React.useRef<HTMLFormElement>(null);
+
+  // Se coloca pegado al botón "Añadir": encima si hay espacio, si no, debajo
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = 272;
+      const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+      const up = r.top > 250;
+      setPos(up ? { left, bottom: window.innerHeight - r.top + 8, up } : { left, top: r.bottom + 8, up });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchor]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (busy || panelRef.current?.contains(t) || anchor.current?.contains(t)) return;
+      onClose();
+    };
+    const onScroll = (e: Event) => { if (!panelRef.current?.contains(e.target as Node) && !busy) onClose(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, busy]);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('scroll', onScroll, true);
+    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); document.removeEventListener('scroll', onScroll, true); };
+  }, [onClose, busy, anchor]);
 
+  const slug = slugify(name);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    setError('');
-    const problem = await onCreate({ name, type, inMenu });
+    if (name.trim().length < 2) { setError('Escribe al menos 2 letras.'); return; }
+    setBusy(true); setError('');
+    const problem = await onCreate(name, inMenu);
     if (problem) { setError(problem); setBusy(false); }
   };
 
-  const slug = slugify(name);
-  const options: Array<{ value: SectionType; icon: LucideIcon; title: string; text: string }> = [
-    { value: 'collection', icon: LayoutTemplate, title: 'Colección de productos', text: 'Página con portada y sus productos, igual que Fotoprotectores o Grooming.' },
-    { value: 'page', icon: FileText, title: 'Página de información', text: 'Página de texto: envíos, devoluciones, preguntas frecuentes, etc.' },
-  ];
-
+  if (!pos) return null;
   return (
-    <div className="adm-modal" role="dialog" aria-modal="true" aria-labelledby="adm-add-title" onClick={() => !busy && onClose()}>
-      <form className="adm-modal__panel" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <header className="adm-modal__head">
-          <h2 id="adm-add-title">Añadir sección</h2>
-          <button type="button" className="adm-icon-btn" onClick={onClose} disabled={busy} aria-label="Cerrar"><X size={16} /></button>
-        </header>
-
-        <div className="adm-field">
-          <label htmlFor="adm-add-name">Nombre</label>
-          <input id="adm-add-name" className="adm-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Cuidado Corporal · Envíos y devoluciones" autoFocus required maxLength={60} />
-          {slug && <span className="adm-hint">Dirección: divinastore.com.mx{type === 'collection' ? '/coleccion/' : '/info/'}{slug}</span>}
-        </div>
-
-        <div className="adm-types" role="radiogroup" aria-label="Tipo de sección">
-          {options.map((o) => (
-            <button key={o.value} type="button" role="radio" aria-checked={type === o.value} className={`adm-type ${type === o.value ? 'is-on' : ''}`} onClick={() => setType(o.value)}>
-              <o.icon size={18} aria-hidden="true" />
-              <strong>{o.title}</strong>
-              <span>{o.text}</span>
-            </button>
-          ))}
-        </div>
-
-        <label className="adm-check">
-          <input type="checkbox" checked={inMenu} onChange={(e) => setInMenu(e.target.checked)} />
-          Mostrarla en el menú de la tienda
-        </label>
-
-        {type === 'collection' && <p className="adm-hint">Después asigna sus productos en Productos, columna Colección.</p>}
-        {error && <div className="adm-error" role="alert">{error}</div>}
-
-        <footer className="adm-modal__foot">
-          <button type="button" className="adm-btn adm-btn--ghost" onClick={onClose} disabled={busy}>Cancelar</button>
-          <button type="submit" className="adm-btn adm-btn--primary" disabled={busy || name.trim().length < 2}>{busy ? 'Creando…' : 'Crear sección'}</button>
-        </footer>
-      </form>
-    </div>
+    <form
+      ref={panelRef}
+      className={`adm-pop ${pos.up ? 'is-up' : 'is-down'}`}
+      style={{ left: pos.left, top: pos.top, bottom: pos.bottom }}
+      role="dialog"
+      aria-label="Añadir sección"
+      onSubmit={submit}
+    >
+      <div className="adm-pop__head">
+        <strong>Nueva sección</strong>
+        <button type="button" className="adm-pop__x" onClick={onClose} disabled={busy} aria-label="Cerrar"><X size={13} /></button>
+      </div>
+      <label className="adm-pop__label" htmlFor="adm-pop-name">Título</label>
+      <input
+        id="adm-pop-name" className="adm-input adm-pop__input" value={name} onChange={(e) => { setName(e.target.value); setError(''); }}
+        placeholder="Ej. Cuidado Corporal" autoFocus maxLength={60} autoComplete="off" aria-invalid={Boolean(error)}
+      />
+      <span className="adm-pop__hint">{slug ? <>divinastore.com.mx/coleccion/<b>{slug}</b></> : 'Misma página que Cremas Faciales: portada y sus productos.'}</span>
+      <label className="adm-pop__check">
+        <input type="checkbox" checked={inMenu} onChange={(e) => setInMenu(e.target.checked)} />
+        Mostrar en el menú de la tienda
+      </label>
+      {error && <div className="adm-pop__error" role="alert">{error}</div>}
+      <button type="submit" className="adm-pop__go" disabled={busy || name.trim().length < 2}>
+        {busy ? 'Creando…' : <><Plus size={12} strokeWidth={3} aria-hidden="true" /> Crear página</>}
+      </button>
+    </form>
   );
 }

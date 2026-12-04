@@ -10,6 +10,22 @@ import { supabase, getImageUrl } from '../../lib/supabase';
 import type { Collection, Product } from '../../types';
 import type { SectionBlock } from '../../sections/DynamicSections';
 import { ADMIN_PATCH_EVENT, type AdminPatchDetail, type CustomSection } from './AdminLayout';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Image as ImageIcon, LayoutGrid, PanelBottom, Star, type LucideIcon } from 'lucide-react';
+
+/** Bloques del Inicio (orden en store_config.home_layout_order). Panel y pestañas en esta misma pantalla. */
+const HOME_PARTS = ['home-hero', 'home-best-sellers', 'home-segmentos', 'home-footer'] as const;
+const HOME_INFO: Record<string, { label: string; hint: string; icon: LucideIcon }> = {
+  'home-hero': { label: 'Hero', hint: 'Imagen principal y tarjeta de cristal', icon: ImageIcon },
+  'home-segmentos': { label: 'Segmentos', hint: 'Categorías con foto', icon: LayoutGrid },
+  'home-best-sellers': { label: 'Productos', hint: 'Más vendidos (etiqueta TOP_HOME)', icon: Star },
+  'home-footer': { label: 'Footer', hint: 'Newsletter, enlaces y redes', icon: PanelBottom },
+};
+const LEGACY_HOME: Record<string, string> = { hero: 'home-hero', products: 'home-best-sellers', categories: 'home-segmentos', footer: 'home-footer' };
+function homeOrderOf(value?: string): string[] {
+  const list = String(value || '').split(',').filter(Boolean).map((p) => LEGACY_HOME[p] ?? p).filter((p) => (HOME_PARTS as readonly string[]).includes(p));
+  HOME_PARTS.forEach((d) => { if (!list.includes(d)) list.push(d); });
+  return [...new Set(list)];
+}
 import './AdminConfig.css';
 
 const DEFAULT_FROST = {
@@ -327,7 +343,7 @@ const PAGE_BG_PRESETS: { name: string; mode: PageBgMode; c1: string; c2?: string
 ];
 
 export const AdminConfig: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [configs, setConfigs] = useState<Record<string, string>>({});
   const [collections, setCollections] = useState<Collection[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -975,15 +991,56 @@ export const AdminConfig: React.FC = () => {
             </div>
           )}
 
-          {/* ── HOME ORDER ── */}
-          {part === 'home-order' && (
-            <section style={{ background: 'rgba(255,255,255,0.02)', padding: 20, borderRadius: 12, border: '1px solid rgba(255,255,255,0.05)' }}>
-              <h2 style={{ fontSize: 18, marginBottom: 8, color: 'var(--c-lime)' }}>🔃 Orden de Secciones (Inicio)</h2>
-              <p className="muted-text" style={{ marginBottom: 16 }}>
-                Las secciones ahora se pueden reordenar usando las flechas de arriba y abajo (<strong style={{ color: 'var(--c-lime)' }}>▲ ▼</strong>) ubicadas directamente en el menú lateral izquierdo.
-              </p>
-            </section>
-          )}
+          {/* ── INICIO: bloques (orden + acceso) y pestañas entre bloques ── */}
+          {section === 'home' && (() => {
+            const order = homeOrderOf(configs.home_layout_order);
+            const go = (p: string) => setSearchParams({ section: 'home', part: p });
+            const move = (i: number, d: number) => {
+              const j = i + d;
+              if (j < 0 || j >= order.length) return;
+              const next = [...order];
+              [next[i], next[j]] = [next[j], next[i]];
+              updateConfig('home_layout_order', next.join(','));
+            };
+            if (!part || part === 'home-order') {
+              return (
+                <section className="hm-panel" aria-labelledby="hm-title">
+                  <h2 id="hm-title" className="hm-title">Inicio</h2>
+                  <ol className="hm-list">
+                    {order.map((k, i) => {
+                      const info = HOME_INFO[k];
+                      const Icon = info.icon;
+                      return (
+                        <li key={k} className="hm-item">
+                          <span className="hm-arrows">
+                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir ${info.label}`}><ArrowUp size={12} /></button>
+                            <button type="button" onClick={() => move(i, 1)} disabled={i === order.length - 1} aria-label={`Bajar ${info.label}`}><ArrowDown size={12} /></button>
+                          </span>
+                          <button type="button" className="hm-open" onClick={() => go(k)}>
+                            <span className="hm-num">{i + 1}</span>
+                            <span className="hm-ico"><Icon size={15} aria-hidden="true" /></span>
+                            <span className="hm-text"><strong>{info.label}</strong><small>{info.hint}</small></span>
+                            <ChevronRight size={15} className="hm-chev" aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              );
+            }
+            if (!(HOME_PARTS as readonly string[]).includes(part)) return null;
+            return (
+              <nav className="hm-tabs" aria-label="Bloques del Inicio">
+                <button type="button" className="hm-back" onClick={() => go('home-order')}><ChevronLeft size={14} aria-hidden="true" /> Inicio</button>
+                <div className="hm-tabs__row" role="tablist">
+                  {order.map((k) => (
+                    <button key={k} type="button" role="tab" aria-selected={part === k} className={part === k ? 'is-on' : ''} onClick={() => go(k)}>{HOME_INFO[k].label}</button>
+                  ))}
+                </div>
+              </nav>
+            );
+          })()}
 
           {/* ── HERO + FROST CARDS ── */}
           {part === 'home-hero' && (

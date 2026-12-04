@@ -132,7 +132,7 @@ public/                 imágenes fijas (checkout, favicon, og-image)
 | `/admin/oportunidades` | **Oportunidades y resultados** (Catálogo): qué conviene vender y métricas por producto |
 | `/admin/cupones` | **Códigos de descuento** (Ventas): crear, generar, editar, pausar y borrar cupones |
 | `/admin/reportes?pagos=stripe` | Abre el modal **Pagos Stripe** dentro de Pedidos (menú lateral "Pagos Stripe" con el logo; cualquier `?pagos=` lo abre, también el antiguo `?pagos=clip`) |
-| `/admin/config?section=…` | Diseño de la tienda (General, Home, colecciones, páginas) |
+| `/admin/config?section=…` | Diseño de la tienda. Menú "Tu tienda" en 3 subgrupos: **Sitio** (General, Inicio, Checkout) · **Colecciones** (fijas + creadas) · **Páginas** (Quiénes somos, Contacto + creadas). **Inicio** (`section=home&part=home-order`) muestra solo sus 4 bloques —Hero, Segmentos, Productos, Footer— con flechas para ordenarlos (`home_layout_order`, se guarda solo) y clic para editarlos; dentro de cada bloque hay pestañas para cambiar de bloque. Títulos del admin sin naranja: degradado perla → lima (`--adm-title-grad`) |
 | `/admin/mensajes`, `/admin/newsletter`, `/admin/blog` | Clientes y contenido |
 | `/admin/promotores`, `/admin/usuarios` | Promotoras y usuarios |
 
@@ -150,7 +150,7 @@ Casi todo lo visual sale de la tabla `store_config`: logo, tipografías, textos 
 **Trampa importante:** por el punto 4, si otro componente escribe en `store_config` mientras `AdminConfig` está abierto, el autoguardado lo pisa. Para evitarlo, quien escriba desde fuera debe avisar con el evento `ADMIN_PATCH_EVENT` (definido en `AdminLayout.tsx`), que `AdminConfig` fusiona en su estado.
 
 **Llaves nuevas más usadas:**
-- `admin_custom_sections` — secciones creadas con "Añadir" (colección o página)
+- `admin_custom_sections` — secciones creadas con "Añadir" (desde 3-dic-2026 el botón abre un globo pequeño junto a él, pide solo el título y crea una **colección** con el mismo formato que Cremas Faciales; las páginas de información creadas antes siguen funcionando)
 - `page_<slug>_title`, `page_<slug>_body` — contenido de páginas `/info/<slug>`
 - `page_bg_mode` (`default` / `solid` / `gradient`), `page_bg_c1`, `page_bg_c2`, `page_bg_c3`, `page_bg_angle` — fondo de la tienda
 - `home_layout_order` — orden de bloques del Home
@@ -352,6 +352,13 @@ Archivo: `src/pages/admin/AdminOrderReports.tsx` + `AdminOrders.css` (clases `.o
 ## 13. Promotoras
 
 Un enlace con `?ref=CODIGO` guarda el código 30 días en el navegador. En el checkout el código se llena solo y se guarda en el pedido (`promoter_code`). Se administra en `/admin/promotores`.
+
+**Desde 3-dic-2026** (migración `20261203120000_promoters_bank_delete.sql`):
+- **Registro** (`/programa-promocion`, `PromotionProgramPage.tsx`): pide **CLABE (18 dígitos, con dígito verificador), banco y titular**. El banco se llena solo con los 3 primeros dígitos (`src/lib/clabe.ts`, bancos comunes). `register_promoter` ahora recibe `p_bank_name`, `p_account_holder`, `p_clabe` y valida la CLABE en la base (`private.clabe_ok`). Si la base aún no tiene la versión nueva, la página registra sin cuenta (no se pierde la inscripción) y la cuenta se captura en el admin.
+- **Columnas nuevas** en `promoters`: `bank_name`, `account_holder`, `clabe` (solo dígitos), `bank_updated_at`. Las lee y edita solo la sesión del admin.
+- **Admin → Promotores:** cada fila muestra banco y últimos 4 de la CLABE (o "Sin cuenta bancaria"); acciones **Activo/Pausado · Estado de cuenta · Borrar**.
+- **Estado de cuenta (modal):** datos y liga, cuenta para depósito (copiar CLABE, editar/capturar con validación), fichas Saldo anterior · Comisiones · Pagado · Saldo por pagar, filtro por periodo (todo, este mes, mes anterior, 90 días), movimientos con saldo corrido (comisión por venta pagada, ventas canceladas en $0, pagos agrupados por `commission_paid_at`), **Registrar pago** con confirmación que muestra la CLABE a la que se transfiere, **PDF** (ventana imprimible) y **CSV**.
+- **Borrar promotor:** modal con doble confirmación (avisa si tiene comisión por pagar; paso 2 escribir `BORRAR`). Sus pedidos conservan `promoter_code` y la comisión; `promoter_id` queda en null (FK `on delete set null`), así que dejan de verse en su estado de cuenta.
 
 ## 14. SEO y build
 

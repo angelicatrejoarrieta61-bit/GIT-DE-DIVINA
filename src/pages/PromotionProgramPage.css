@@ -34,6 +34,16 @@
 .promo-submit { width: 100%; justify-content: center; }
 .promo-submit:disabled { opacity: .65; cursor: wait; }
 .promo-form-card small { display: block; text-align: center; color: rgba(255,255,255,.4); margin-top: 12px; }
+.promo-bank { margin: 26px 0 0; padding: 18px 18px 20px; border: 1px solid rgba(196,252,21,.2); border-radius: 16px; background: rgba(196,252,21,.03); min-width: 0; }
+.promo-bank legend { padding: 0 8px; color: var(--c-lime); font: 700 11px var(--f-accent); letter-spacing: .12em; text-transform: uppercase; }
+.promo-bank > p { margin: 2px 0 0; color: rgba(255,255,255,.55); font-size: 13px; line-height: 1.45; }
+.promo-bank label:first-of-type { margin-top: 14px; }
+.promo-form-card #promo-clabe { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; letter-spacing: .06em; }
+.promo-form-card input[aria-invalid='true'] { border-color: #ff8a8a; box-shadow: 0 0 0 3px rgba(255,80,80,.1); }
+.promo-form-card input.is-valid { border-color: rgba(196,252,21,.6); }
+.promo-field-help { display: block; margin-top: 7px; font-size: 12px; color: rgba(255,255,255,.45); line-height: 1.4; }
+.promo-field-help.is-error { color: #ff8a8a; }
+.promo-field-help.is-ok { color: var(--c-lime); font-weight: 700; }
 .promo-honeypot { position: absolute !important; opacity: 0 !important; pointer-events: none !important; height: 1px !important; width: 1px !important; }
 .promo-error { color: #ff8a8a !important; background: rgba(255,70,70,.08); border: 1px solid rgba(255,70,70,.25); padding: 11px 14px; border-radius: 8px; margin: 0 0 16px !important; }
 .promo-success__eyebrow { color: var(--c-lime); font: 700 11px var(--f-accent); letter-spacing: .12em; }

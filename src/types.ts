@@ -112,4 +112,9 @@ export interface Promoter {
   terms_accepted: boolean;
   created_at?: string;
   updated_at?: string;
+  /* Cuenta para pagar comisiones (migración 20261203120000_promoters_bank_delete.sql) */
+  bank_name?: string | null;
+  account_holder?: string | null;
+  clabe?: string | null;
+  bank_updated_at?: string | null;
 }

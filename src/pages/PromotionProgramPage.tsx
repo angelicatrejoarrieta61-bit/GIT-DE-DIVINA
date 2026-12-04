@@ -2,12 +2,25 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Seo } from '../components/Seo';
 import { supabase } from '../lib/supabase';
+import { bankFromClabe, clabeDigits, clabePretty, clabeValid } from '../lib/clabe';
 import './PromotionProgramPage.css';
 
 type RegistrationResult = { promoter_id: string; promoter_code: string };
 
 export const PromotionProgramPage: React.FC = () => {
-  const [form, setForm] = useState({ fullName: '', email: '', phone: '', social: '', accepted: false, website: '' });
+  const [form, setForm] = useState({ fullName: '', email: '', phone: '', social: '', accepted: false, website: '', clabe: '', bank: '', holder: '' });
+  const [bankTouched, setBankTouched] = useState(false);
+  const [clabeBlur, setClabeBlur] = useState(false);
+  const clabe = clabeDigits(form.clabe);
+  const clabeOk = clabeValid(clabe);
+  const clabeMsg = !clabe ? '' : clabe.length < 18 ? `Faltan ${18 - clabe.length} dígitos` : clabeOk ? '' : 'Esta CLABE no es válida: revisa los dígitos';
+
+  /** CLABE: solo números (se muestra en grupos de 4) y el banco se llena solo con los 3 primeros dígitos. */
+  const onClabe = (value: string) => {
+    const d = clabeDigits(value);
+    const guess = bankFromClabe(d);
+    setForm(f => ({ ...f, clabe: d, bank: bankTouched && f.bank ? f.bank : guess || (bankTouched ? f.bank : '') }));
+  };
   const [result, setResult] = useState<RegistrationResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -25,18 +38,35 @@ export const PromotionProgramPage: React.FC = () => {
     event.preventDefault();
     if (form.website) return;
     setError('');
+    setClabeBlur(true);
+    if (!clabeOk) { setError('Revisa tu CLABE: son 18 dígitos y la encuentras en tu app del banco o en tu estado de cuenta.'); return; }
+    if (form.holder.trim().length < 3) { setError('Escribe el nombre del titular de la cuenta.'); return; }
+    if (form.bank.trim().length < 2) { setError('Escribe tu banco.'); return; }
     setLoading(true);
     try {
-      const { data, error: registrationError } = await supabase.rpc('register_promoter', {
+      const base = {
         p_full_name: form.fullName,
         p_email: form.email,
         p_phone: form.phone || null,
         p_social_handle: form.social || null,
         p_terms_accepted: form.accepted,
+      };
+      let { data, error: registrationError } = await supabase.rpc('register_promoter', {
+        ...base,
+        p_bank_name: form.bank.trim(),
+        p_account_holder: form.holder.trim(),
+        p_clabe: clabe,
       });
+      // Si la base aún no tiene la versión con cuenta bancaria, se registra igual (la cuenta se captura en el admin)
+      if (registrationError && (registrationError.code === 'PGRST202' || /could not find the function/i.test(registrationError.message))) {
+        ({ data, error: registrationError } = await supabase.rpc('register_promoter', base));
+      }
       if (registrationError) {
         const message = registrationError.message.toLowerCase();
         if (message.includes('unique') || message.includes('duplicate')) throw new Error('Este correo ya está inscrito. Escríbenos si necesitas recuperar tu código.');
+        if (message.includes('clabe')) throw new Error('Tu CLABE no es válida: revisa los 18 dígitos.');
+        if (message.includes('titular')) throw new Error('Escribe el nombre del titular de la cuenta.');
+        if (message.includes('banco')) throw new Error('Escribe tu banco.');
         throw registrationError;
       }
       const registration = (Array.isArray(data) ? data[0] : data) as RegistrationResult | undefined;
@@ -133,6 +163,25 @@ export const PromotionProgramPage: React.FC = () => {
                   <div><label htmlFor="promo-phone">Teléfono</label><input id="promo-phone" type="tel" maxLength={20} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} autoComplete="tel" /></div>
                   <div><label htmlFor="promo-social">Red social</label><input id="promo-social" maxLength={100} placeholder="@tuusuario" value={form.social} onChange={e => setForm({ ...form, social: e.target.value })} /></div>
                 </div>
+                <fieldset className="promo-bank">
+                  <legend>Cuenta para recibir tus comisiones</legend>
+                  <p>Te depositamos por transferencia. Solo la ve el equipo de Divina para pagarte.</p>
+                  <label htmlFor="promo-clabe">CLABE interbancaria (18 dígitos) *</label>
+                  <input
+                    id="promo-clabe" required inputMode="numeric" autoComplete="off" spellCheck={false}
+                    value={clabePretty(form.clabe)} onChange={e => onClabe(e.target.value)} onBlur={() => setClabeBlur(true)}
+                    placeholder="0000 0000 0000 0000 00" maxLength={22}
+                    aria-invalid={Boolean(clabeBlur && clabeMsg)} aria-describedby="promo-clabe-help"
+                    className={clabeOk ? 'is-valid' : ''}
+                  />
+                  <span id="promo-clabe-help" className={`promo-field-help ${clabeBlur && clabeMsg ? 'is-error' : clabeOk ? 'is-ok' : ''}`}>
+                    {clabeOk ? `✓ CLABE válida${form.bank ? ` · ${form.bank}` : ''}` : clabeBlur && clabeMsg ? clabeMsg : 'La encuentras en tu app del banco (Datos de la cuenta). No es el número de tarjeta.'}
+                  </span>
+                  <div className="promo-form-row">
+                    <div><label htmlFor="promo-bank">Banco *</label><input id="promo-bank" required maxLength={60} value={form.bank} onChange={e => { setBankTouched(true); setForm({ ...form, bank: e.target.value }); }} placeholder="Se llena con tu CLABE" autoComplete="off" /></div>
+                    <div><label htmlFor="promo-holder">Titular de la cuenta *</label><input id="promo-holder" required minLength={3} maxLength={120} value={form.holder} onChange={e => setForm({ ...form, holder: e.target.value })} onFocus={() => { if (!form.holder && form.fullName) setForm(f => ({ ...f, holder: f.fullName })); }} placeholder="Como aparece en tu banco" autoComplete="name" /></div>
+                  </div>
+                </fieldset>
                 <input className="promo-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" value={form.website} onChange={e => setForm({ ...form, website: e.target.value })} />
                 <label className="promo-check"><input type="checkbox" required checked={form.accepted} onChange={e => setForm({ ...form, accepted: e.target.checked })} /><span>Acepto las reglas del programa y confirmo que mis datos son correctos. *</span></label>
                 {error && <p className="promo-error" role="alert">{error}</p>}
@@ -152,7 +201,7 @@ export const PromotionProgramPage: React.FC = () => {
           <li><strong>Atribución:</strong> la persona debe comprar usando tu código o haber abierto tu liga en los últimos 30 días.</li>
           <li><strong>Venta válida:</strong> el pedido debe estar pagado. Pedidos cancelados, rechazados o reembolsados no generan comisión.</li>
           <li><strong>Promoción responsable:</strong> no se permite spam, información engañosa, suplantar a Divina Store ni prometer resultados médicos.</li>
-          <li><strong>Pago:</strong> Divina Store revisa en su panel las ventas y confirma el pago de la comisión con cada participante.</li>
+          <li><strong>Pago:</strong> Divina Store revisa en su panel las ventas y deposita la comisión por transferencia a la CLABE que registraste.</li>
         </ol>
         <p>¿Tienes dudas? <Link to="/contacto">Contáctanos</Link> y con gusto te ayudamos.</p>
       </section>

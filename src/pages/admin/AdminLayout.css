@@ -27,7 +27,10 @@ body:has(.admin-layout), html:has(.admin-layout) {
   --adm-text: rgba(255, 255, 255, 0.86);
   --adm-muted: rgba(255, 255, 255, 0.55);
   --adm-accent: var(--c-lime, #c4fc15);
-  --adm-title: var(--c-gold, #fdc656);
+  /* Títulos (3-dic-2026): adiós naranja. Marfil-salvia para etiquetas pequeñas y degradado perla → lima para títulos. */
+  --adm-title: #dfe7cf;
+  --adm-title-grad: linear-gradient(100deg, #ffffff 0%, #eef5df 45%, #c9e38a 100%);
+  --adm-label-grad: linear-gradient(90deg, rgba(255,255,255,0.78) 0%, rgba(214,226,196,0.5) 100%);
   --adm-danger: #ff8a8a;
   --adm-radius: 8px;
   --adm-focus: 0 0 0 2px #0a0a0b, 0 0 0 4px var(--c-lime, #c4fc15);
@@ -123,17 +126,20 @@ body:has(.admin-layout), html:has(.admin-layout) {
   border: none;
   border-radius: 6px;
   background: none;
-  color: var(--adm-title);
+  color: rgba(255, 255, 255, 0.7);
   font-family: var(--f-sub);
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s;
 }
-.adm-group__toggle:hover { background: rgba(253, 198, 86, 0.07); }
+.adm-group__toggle:hover { background: rgba(255, 255, 255, 0.04); }
+.adm-group__toggle span { background: var(--adm-label-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.adm-group__toggle:hover span { background: var(--adm-title-grad); -webkit-background-clip: text; background-clip: text; }
+.adm-group__toggle svg { color: rgba(196, 252, 21, 0.75); }
 .adm-group__toggle:focus-visible { outline: none; box-shadow: var(--adm-focus); }
 .adm-group__toggle svg { flex: none; transition: transform 0.2s var(--adm-ease); }
 .adm-group__toggle svg.is-closed { transform: rotate(-90deg); }
@@ -159,7 +165,8 @@ body:has(.admin-layout), html:has(.admin-layout) {
   white-space: nowrap;
   transition: background 0.15s;
 }
-.adm-add:hover { background: rgba(196, 252, 21, 0.18); }
+.adm-add:hover, .adm-add.is-on { background: rgba(196, 252, 21, 0.18); }
+.adm-add.is-on { border-color: var(--adm-accent); }
 .adm-add:focus-visible { outline: none; box-shadow: var(--adm-focus); }
 
 /* Enlace del menú */
@@ -494,3 +501,43 @@ body:has(.admin-layout), html:has(.admin-layout) {
   .adm-modal,
   .adm-modal__panel { animation: none !important; transition: none !important; }
 }
+
+
+/* ── Subgrupos de "Tu tienda" (Sitio · Colecciones · Páginas) ── */
+.adm-navsub { display: flex; align-items: center; gap: 6px; margin: 8px 0 2px; padding: 0 9px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255, 255, 255, 0.36); }
+.adm-navsub:first-child { margin-top: 2px; }
+.adm-navsub::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255, 255, 255, 0.1), transparent); }
+.adm-navsub em { font-style: normal; font-weight: 600; color: rgba(255, 255, 255, 0.28); letter-spacing: 0; }
+
+/* ── Globo "Añadir" (junto al botón) ── */
+.adm-pop {
+  position: fixed; z-index: 1200; width: 272px;
+  display: flex; flex-direction: column; gap: 7px; padding: 12px;
+  border: 1px solid rgba(196, 252, 21, 0.35); border-radius: 12px;
+  background: #141415; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  color: var(--adm-text); font-size: 12.5px;
+  animation: adm-pop-in 0.16s var(--adm-ease) both;
+}
+.adm-pop.is-up { transform-origin: 85% 100%; }
+.adm-pop.is-down { transform-origin: 85% 0; }
+.adm-pop::after { content: ''; position: absolute; right: 26px; width: 10px; height: 10px; background: #141415; border: 1px solid rgba(196, 252, 21, 0.35); transform: rotate(45deg); }
+.adm-pop.is-up::after { bottom: -6px; border-top: 0; border-left: 0; }
+.adm-pop.is-down::after { top: -6px; border-bottom: 0; border-right: 0; }
+@keyframes adm-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.97); } }
+.adm-pop__head { display: flex; align-items: center; justify-content: space-between; }
+.adm-pop__head strong { font-size: 13px; color: #fff; }
+.adm-pop__x { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--adm-muted); cursor: pointer; }
+.adm-pop__x:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.adm-pop__label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--adm-muted); }
+.adm-pop__input { height: 34px !important; font-size: 13px !important; }
+.adm-pop__input[aria-invalid="true"] { border-color: var(--adm-danger) !important; }
+.adm-pop__hint { font-size: 11px; color: rgba(255, 255, 255, 0.42); line-height: 1.35; overflow-wrap: anywhere; }
+.adm-pop__hint b { color: var(--adm-accent); font-weight: 600; }
+.adm-pop__check { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; }
+.adm-pop__check input { accent-color: var(--c-lime, #c4fc15); }
+.adm-pop__error { padding: 6px 8px; border-radius: 6px; background: rgba(255, 138, 138, 0.1); color: var(--adm-danger); font-size: 11.5px; }
+.adm-pop__go { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; border: 0; border-radius: 8px; background: var(--adm-accent); color: #0a0a0b; font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.adm-pop__go:hover:not(:disabled) { background: #d7ff5a; }
+.adm-pop__go:disabled { opacity: 0.45; cursor: not-allowed; }
+.adm-pop__go:focus-visible, .adm-pop__x:focus-visible { outline: none; box-shadow: var(--adm-focus); }
+@media (prefers-reduced-motion: reduce) { .adm-pop { animation: none; } }
