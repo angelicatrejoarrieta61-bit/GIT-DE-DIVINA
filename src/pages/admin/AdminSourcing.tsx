@@ -263,15 +263,16 @@ export function AdminSourcing() {
     : query;
   const effectiveSpec = useMemo(() => buildSpec(specSource, linked?.brand ?? null), [specSource, linked]);
 
-  // Precio sugerido (si no escribes uno): costo de la oferta exacta más barata con ganancia a media banda (25–35 % → 30 %)
+  // Precio sugerido (si no escribes uno): costo de la oferta exacta más barata con ganancia a media banda (30–38 % → 34 %);
+  // si las otras tiendas lo venden más caro que el tope de la banda, se sugiere un poco abajo del precio de mercado.
   const suggested = useMemo(() => {
     const pre = evaluateAll(offers, effectiveSpec, null, settings, merchants, rules.maxDeliveryDays);
     const base = pre.offers
       .filter((o) => o.match === 'exacta' && o.unit_price_mxn !== null && !o.installment && !o.own)
       .sort((a, b) => ((a.unit_price_mxn as number) + a.shipping) - ((b.unit_price_mxn as number) + b.shipping))[0];
     if (!base || base.unit_price_mxn === null) return null;
-    const band = bandPrice({ cost: round2(base.unit_price_mxn + base.shipping), settings, rules });
-    return { price: band.mid, lo: band.lo, hi: band.hi, shop: base.shop, cost: round2(base.unit_price_mxn + base.shipping) };
+    const band = bandPrice({ cost: round2(base.unit_price_mxn + base.shipping), settings, rules, market: pre.marketRef });
+    return { price: band.target, lo: band.lo, hi: band.hi, top: band.top, market: pre.marketRef, shops: pre.shops, byMarket: band.top > band.hi, shop: base.shop, cost: round2(base.unit_price_mxn + base.shipping) };
   }, [offers, effectiveSpec, settings, merchants, rules]);
   const typedSale = toNum(salePrice);
   const sale = typedSale ?? suggested?.price ?? null;
@@ -420,7 +421,9 @@ export function AdminSourcing() {
     : <span className="src-step__hint">{sale ? 'Aún no hay oferta exacta para calcular tu margen; revisa las probables.' : 'Escribe tu precio y verás cuánto ganas en cada oferta.'}</span>;
   const midPct = round2((rules.minMarginPct + rules.maxMarginPct) / 2);
   const suggestNote = !typedSale && suggested
-    ? <span className="src-step__hint">Precio sugerido <b>{money(suggested.price)}</b> = {midPct}% de ganancia comprando en {suggested.shop} a {money(suggested.cost)} (rango {rules.minMarginPct}–{rules.maxMarginPct}%: {money(suggested.lo)}–{money(suggested.hi)}). Escribe otro si quieres.</span>
+    ? (suggested.byMarket
+      ? <span className="src-step__hint">Precio sugerido <b>{money(suggested.price)}</b>: las otras tiendas lo venden en ~{money(suggested.market)} ({suggested.shops} tiendas), así que conviene quedarte un poco abajo del mercado aunque ganes más de {rules.maxMarginPct}%. Costo en {suggested.shop}: {money(suggested.cost)}. Escribe otro si quieres.</span>
+      : <span className="src-step__hint">Precio sugerido <b>{money(suggested.price)}</b> = {midPct}% de ganancia comprando en {suggested.shop} a {money(suggested.cost)}. Para ganar {rules.minMarginPct}–{rules.maxMarginPct}% véndelo entre {money(suggested.lo)} y {money(suggested.hi)}. Escribe otro si quieres.</span>)
     : null;
 
   const counts = useMemo(() => {
@@ -793,6 +796,7 @@ export function AdminSourcing() {
           spec={query}
           searchQuery={meta?.query ?? query}
           salePrice={typedSale}
+          market={suggested?.market ?? null}
           rules={rules}
           barcode={isBarcode(query) ? query.replace(/\s/g, '') : linked?.ean ?? ''}
           collections={collections}
@@ -920,12 +924,14 @@ function ResultsSkeleton() {
 }
 
 // ─── Modal: subir a mi stock ─────────────────────────────────
-function StockModal({ offer, linked, spec, searchQuery, salePrice, rules, barcode, collections, settings, onClose, onSaved }: {
+function StockModal({ offer, linked, spec, searchQuery, salePrice, market, rules, barcode, collections, settings, onClose, onSaved }: {
   offer: EvaluatedOffer;
   linked: CatalogProduct | null;
   spec: string;
   searchQuery: string;
   salePrice: number | null;
+  /** Precio típico del mercado (mediana de ≥ 2 tiendas con el mismo producto), si lo hay. */
+  market: number | null;
   rules: PriceRules;
   barcode: string;
   collections: CollectionLite[];
@@ -937,8 +943,11 @@ function StockModal({ offer, linked, spec, searchQuery, salePrice, rules, barcod
   const [name, setName] = useState(linked?.name ?? (spec && !isBarcode(spec) ? spec : offer.title));
   const [brand, setBrand] = useState(linked?.brand ?? detectBrand(offer.title) ?? '');
   const [ean, setEan] = useState(linked?.ean ?? barcode);
-  const band = offer.unit_price_mxn !== null ? bandPrice({ cost: round2(offer.unit_price_mxn + offer.shipping), settings, rules }) : null;
-  const [price, setPrice] = useState(String(salePrice ?? band?.mid ?? linked?.price ?? ''));
+  const band = offer.unit_price_mxn !== null ? bandPrice({ cost: round2(offer.unit_price_mxn + offer.shipping), settings, rules, market }) : null;
+  // Precio inicial: el de la banda (34 %) o, si el mercado vende más caro, un poco abajo del mercado.
+  // Un precio escrito en la búsqueda solo se respeta si queda dentro de lo permitido.
+  const typedOk = salePrice !== null && band !== null && salePrice >= band.lo && salePrice <= band.top;
+  const [price, setPrice] = useState(String((typedOk ? salePrice : null) ?? band?.target ?? salePrice ?? linked?.price ?? ''));
   const [compare, setCompare] = useState('');
   const [collection, setCollection] = useState('');
   const [unitCost, setUnitCost] = useState(String(offer.unit_price_mxn ?? ''));
@@ -1107,12 +1116,31 @@ function StockModal({ offer, linked, spec, searchQuery, salePrice, rules, barcod
 
         <dl className="src-calc">
           <div><dt>Costo total</dt><dd>{money(m.costTotal)}</dd></div>
-          <div><dt>Comisión Clip</dt><dd>{money(m.fee)}</dd></div>
+          <div><dt>Comisión Stripe</dt><dd>{money(m.fee)}</dd></div>
           <div><dt>Envío al cliente</dt><dd>{money(settings.customerShipping)}</dd></div>
           <div className={m.margin !== null && m.margin < 0 ? 'is-neg' : 'is-pos'}><dt>Margen</dt><dd>{money(m.margin)}{m.marginPct !== null ? ` · ${m.marginPct}%` : ''}</dd></div>
         </dl>
 
-        {band && <p className="src-note">Ganancia {rules.minMarginPct}–{rules.maxMarginPct}%: entre <b>{money(band.lo)}</b> y <b>{money(band.hi)}</b>. Queda vigilado: si esta oferta sube o baja, tu precio se mueve igual y siempre dentro de ese rango.</p>}
+        {band && (
+          <p className="src-note">
+            Precio de venta para ganar <b>{rules.minMarginPct}–{rules.maxMarginPct}%</b>: de <b>{money(band.lo)}</b> a <b>{money(band.hi)}</b>.
+            {band.top > band.hi && market
+              ? <> Las otras tiendas lo venden en ~<b>{money(market)}</b>, así que puedes llegar hasta <b>{money(band.top)}</b>.</>
+              : null}
+            {' '}Queda vigilado: si el costo sube o baja, tu precio se mueve igual sin salir de ese rango.
+          </p>
+        )}
+        {band && p !== null && p > 0 && p > band.top && (
+          <div className="src-alert src-alert--warn">
+            {money(p)} está arriba de {band.top > band.hi ? 'lo que cobra el mercado' : `tu ganancia máxima (${rules.maxMarginPct}%)`}. La revisión automática lo bajará a {money(band.top)}.
+            <button type="button" className="src-link" onClick={() => setPrice(String(band.target))}>Usar {money(band.target)}</button>
+          </div>
+        )}
+        {band && p !== null && p > 0 && p < band.lo && m.margin !== null && m.margin >= 0 && (
+          <div className="src-alert src-alert--warn">
+            {money(p)} deja menos de {rules.minMarginPct}% de ganancia. <button type="button" className="src-link" onClick={() => setPrice(String(band.target))}>Usar {money(band.target)}</button>
+          </div>
+        )}
         {m.margin !== null && m.margin < 0 && <div className="src-alert src-alert--warn">Con este precio pierdes dinero en cada venta.</div>}
         {mode === 'create' && <p className="src-note">Se crea como <b>bajo pedido</b> y queda en la fila de “Imágenes de productos” para que le subas foto.</p>}
         {err && <div className="src-alert src-alert--error" role="alert">{err}</div>}
@@ -1167,7 +1195,7 @@ function SettingsModal({ value, onClose, onSaved }: { value: MarginSettings; onC
         </header>
         <div className="src-grid">
           <div className="src-field">
-            <label htmlFor="cf-pct">Comisión Clip (%)</label>
+            <label htmlFor="cf-pct">Comisión Stripe (%)</label>
             <input id="cf-pct" className="src-input" inputMode="decimal" value={v.clipFeePct} onChange={(e) => setV({ ...v, clipFeePct: e.target.value })} />
           </div>
           <div className="src-field">
@@ -1184,7 +1212,7 @@ function SettingsModal({ value, onClose, onSaved }: { value: MarginSettings; onC
             <div className="src-money"><span>$</span><input id="cf-cus" className="src-input" inputMode="decimal" value={v.customerShipping} onChange={(e) => setV({ ...v, customerShipping: e.target.value })} /></div>
           </div>
         </div>
-        <p className="src-note">Verifica tu tasa real en tu cuenta de Clip; cambia según tu plan y tipo de tarjeta.</p>
+        <p className="src-note">Verifica tu tasa real en tu panel de Stripe (Configuración → Tarifas); cambia según el tipo de tarjeta.</p>
         {err && <div className="src-alert src-alert--error" role="alert">{err}</div>}
         <footer className="src-modal__foot">
           <button type="button" className="src-btn src-btn--ghost" onClick={onClose}>Cancelar</button>

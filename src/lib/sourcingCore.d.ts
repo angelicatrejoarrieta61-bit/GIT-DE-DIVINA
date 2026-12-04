@@ -112,8 +112,8 @@ export function targetPrice(args: { floor: number; market: number | null; curren
   target: number; competitive: number | null; notes: string[];
 };
 export function priceAtMargin(cost: number, s: MarginSettings, pct: number): number;
-export function bandPrice(args: { cost: number; prevCost?: number | null; current?: number | null; settings: MarginSettings; rules: PriceRules }): {
-  target: number; lo: number; hi: number; mid: number; note: string | null;
+export function bandPrice(args: { cost: number; prevCost?: number | null; current?: number | null; settings: MarginSettings; rules: PriceRules; market?: number | null }): {
+  target: number; lo: number; hi: number; mid: number; top: number; marketCap: number | null; note: string | null;
 };
 export function shopKey(shop: string): string;
 export function findTrackedOffer<O extends { shop: string; title: string; link?: string | null; unit_price_mxn: number | null; installment?: boolean; is_installment?: boolean }>(

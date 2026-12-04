@@ -508,7 +508,7 @@ export function targetPrice({ floor, market, current, rules }) {
 }
 
 export const DEFAULT_MARGIN = { clipFeePct: 3.6, clipFeeFixed: 0, ivaOnFee: true, supplierShipping: 0, customerShipping: 0 };
-export const DEFAULT_RULES = { minMarginPct: 25, maxMarginPct: 35, minMarginMxn: 100, undercutPct: 2, maxChangePct: 35, maxDeliveryDays: 1, checkHours: 5 };
+export const DEFAULT_RULES = { minMarginPct: 30, maxMarginPct: 38, minMarginMxn: 100, undercutPct: 2, maxChangePct: 35, maxDeliveryDays: 1, checkHours: 5 };
 
 // ─── Precio automático por costo (banda de ganancia) ─────────
 const feeRateOf = (s) => (s.clipFeePct / 100) * (s.ivaOnFee ? 1.16 : 1);
@@ -520,24 +520,30 @@ export function priceAtMargin(cost, s, pct) {
 }
 
 /**
- * Precio de venta según el costo del proveedor, siempre con ganancia entre minMarginPct y maxMarginPct:
- *  - sin precio o costo anterior: ganancia a la mitad de la banda (30 % con 25–35 %);
+ * Precio de venta según el costo del proveedor, con ganancia entre minMarginPct y maxMarginPct (30–38 %):
+ *  - sin precio o costo anterior: ganancia a la mitad de la banda (34 % con 30–38 %);
  *  - con precio anterior: conserva tu ganancia en pesos (si el costo sube $100, la venta sube $100 + comisión;
  *    si baja, baja lo mismo);
  *  - si eso saca la ganancia de la banda, se ajusta al límite.
- * Devuelve { target, lo, hi, mid, note }.
+ * Excepción por mercado: si las otras tiendas venden el mismo producto más caro que el tope de la banda
+ * (`market` = mediana de al menos 2 tiendas), el tope pasa a ser el precio de mercado menos `undercutPct` %
+ * y el precio nuevo se pone ahí. Ej.: todos lo venden en $420 y te cuesta $230 → $411, aunque gane más de 38 %.
+ * Devuelve { target, lo, hi, mid, top, marketCap, note }: `top` es el precio máximo permitido (hi o mercado).
  */
-export function bandPrice({ cost, prevCost, current, settings, rules }) {
+export function bandPrice({ cost, prevCost, current, settings, rules, market = null }) {
   const minPct = rules.minMarginPct;
   const maxPct = Math.max(minPct, rules.maxMarginPct ?? minPct + 10);
   const lo = Math.ceil(priceAtMargin(cost, settings, minPct));
   const hi = Math.max(lo, Math.floor(priceAtMargin(cost, settings, maxPct)));
   const mid = Math.min(hi, Math.max(lo, Math.round(priceAtMargin(cost, settings, (minPct + maxPct) / 2))));
+  const marketCap = Number(market) > 0 ? Math.floor(Number(market) * (1 - (Number(rules.undercutPct) || 0) / 100)) : null;
+  const byMarket = marketCap !== null && marketCap > hi;
+  const top = byMarket ? marketCap : hi;
   let target;
   let note = null;
   if (!(Number(current) > 0) || !(Number(prevCost) > 0)) {
-    target = mid;
-    note = `Precio con ${round2((minPct + maxPct) / 2)}% de ganancia`;
+    target = byMarket ? marketCap : mid;
+    note = byMarket ? `Precio de mercado ~${round2(Number(market))}: ${round2(Number(rules.undercutPct) || 0)}% abajo` : `Precio con ${round2((minPct + maxPct) / 2)}% de ganancia`;
   } else {
     target = Math.round(Number(current) + (cost - Number(prevCost)) / Math.max(0.05, 1 - feeRateOf(settings)));
     if (Math.abs(cost - Number(prevCost)) >= 0.5) {
@@ -545,8 +551,8 @@ export function bandPrice({ cost, prevCost, current, settings, rules }) {
     }
   }
   if (target < lo) { target = lo; note = `Ganancia mínima ${minPct}%`; }
-  if (target > hi) { target = hi; note = `Ganancia máxima ${maxPct}%`; }
-  return { target, lo, hi, mid, note };
+  if (target > top) { target = top; note = byMarket ? `Tope: precio de mercado ~${round2(Number(market))}` : `Ganancia máxima ${maxPct}%`; }
+  return { target, lo, hi, mid, top, marketCap, note };
 }
 
 // ─── Seguimiento de la oferta elegida ────────────────────────

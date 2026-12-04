@@ -385,6 +385,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   let tracked = null;
   let lastError = null;
   let total = 0;
+  let market = null; // mediana de lo que cobran las otras tiendas por el mismo producto (≥ 2 tiendas)
   const pool = [];
   const merchants = {};
   for (const q of queries) {
@@ -399,6 +400,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
     const ev = evaluateAll(r.offers, spec, current || null, cfg.margin, r.merchants, cfg.rules.maxDeliveryDays);
     total += ev.offers.length;
     pool.push(...ev.offers);
+    if (ev.marketRef && (!market || tracked === null)) market = ev.marketRef;
     tracked = findTrackedOffer(ev.offers, source, product.search_query || null);
     if (tracked) break;
   }
@@ -432,7 +434,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
 
   const cost = round2(pick.unit_price_mxn + pick.shipping);
   const prevCost = source ? round2(Number(source.unit_cost_mxn || 0) + Number(source.shipping_mxn || 0)) : null;
-  const band = bandPrice({ cost, prevCost, current, settings: cfg.margin, rules: cfg.rules });
+  const band = bandPrice({ cost, prevCost, current, settings: cfg.margin, rules: cfg.rules, market });
   const apply = auto && Math.abs(band.target - current) >= 1;
   const finalPrice = apply ? band.target : current;
   const m = computeMargin(finalPrice, pick.unit_price_mxn, cfg.margin, pick.shipping);

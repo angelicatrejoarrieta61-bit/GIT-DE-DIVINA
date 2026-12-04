@@ -581,7 +581,7 @@ function OrdersTab({ notify, onSchemaError }: { notify: (t: Toast) => void; onSc
 
 // ─── Reglas ───────────────────────────────────────────────────
 const RULE_FIELDS: Array<{ key: 'minMarginPct' | 'maxMarginPct' | 'checkHours'; label: string; hint: string; suffix: string; min: number; max: number; step: number }> = [
-  { key: 'minMarginPct', label: 'Ganancia mínima (%)', hint: 'Del precio de venta, ya con costo, envíos y comisión de Clip. Nunca se vende por debajo.', suffix: '%', min: 0, max: 80, step: 0.5 },
+  { key: 'minMarginPct', label: 'Ganancia mínima (%)', hint: 'Del precio de venta, ya con costo, envíos y comisión de Stripe. Nunca se vende por debajo.', suffix: '%', min: 0, max: 80, step: 0.5 },
   { key: 'maxMarginPct', label: 'Ganancia máxima (%)', hint: 'Si el costo baja, tu precio baja hasta quedar en este máximo.', suffix: '%', min: 0, max: 90, step: 0.5 },
   { key: 'checkHours', label: 'Revisar cada (horas)', hint: 'Cada revisión consume 1–2 búsquedas de Bright Data por producto.', suffix: 'h', min: 1, max: 72, step: 1 },
 ];
@@ -625,9 +625,9 @@ function RulesTab({ cfg, onSaved, notify }: { cfg: AutoConfig; onSaved: (c: Auto
       ))}
       <div className="aut-field aut-field--wide">
         <small>
-          La comisión de Clip, el envío del proveedor y el envío que absorbes se configuran en{' '}
+          La comisión de Stripe, el envío del proveedor y el envío que absorbes se configuran en{' '}
           <Link className="aut-link" to="/admin/abastecimiento">Abastecimiento → Ajustes de margen</Link>
-          {' '}(hoy: Clip {cfg.margin.clipFeePct}%{cfg.margin.ivaOnFee ? ' + IVA' : ''}).
+          {' '}(hoy: Stripe {cfg.margin.clipFeePct}%{cfg.margin.ivaOnFee ? ' + IVA' : ''}).
         </small>
       </div>
       <div className="aut-form__foot">
