@@ -121,43 +121,106 @@ async function pickupAddress(db: Db): Promise<string> {
 }
 
 /**
- * Aviso inmediato a tu celular cuando entra un pedido pagado. Gratis, se activa solo con variables en Vercel:
- *   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID   → mensaje de Telegram (bot propio)
- *   CALLMEBOT_PHONE + CALLMEBOT_APIKEY      → WhatsApp a tu número (CallMeBot, uso personal)
- *   NTFY_TOPIC                              → notificación de la app ntfy
+ * Aviso inmediato a tu celular cuando entra un pedido pagado. Se activa solo con variables en Vercel:
+ *   WA_TOKEN + WA_PHONE_ID + WHATSAPP_TO         → WhatsApp oficial (Meta Cloud API, mensaje con plantilla)
+ *        WA_TEMPLATE (por defecto aviso_pedido) · WA_TEMPLATE_LANG (por defecto es_MX) · WA_API_VERSION (v23.0)
+ *        Plantilla de Utilidad con 3 variables: {{1}} número de pedido · {{2}} total · {{3}} piezas y cliente.
+ *        Con WA_TEMPLATE=hello_world (plantilla de prueba de Meta, en_US) se manda sin variables.
+ *   GREENAPI_ID + GREENAPI_TOKEN + WHATSAPP_TO   → WhatsApp (Green-API, plan Developer gratis)
+ *        GREENAPI_URL opcional (el "apiUrl" de la consola; por defecto https://api.green-api.com)
+ *   CALLMEBOT_PHONE + CALLMEBOT_APIKEY           → WhatsApp (CallMeBot, cuando tenga lugares)
+ *   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID        → Telegram (bot propio)
+ *   NTFY_TOPIC                                   → notificación de la app ntfy
  * Sin variables no hace nada. Nunca detiene el correo ni la venta (errores solo en el log).
+ * Devuelve el resultado por canal (lo usa la prueba del admin: type 'alert-test').
  */
-async function pushAlert(text: string, link: string) {
-  const withTimeout = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+type AlertResult = { canal: string; ok: boolean; detalle?: string };
+/** Valores de la plantilla de WhatsApp (Meta no acepta saltos de línea ni tabs en las variables). */
+type AlertFields = { pedido: string; total: string; detalle: string };
+
+const oneLine = (v: string, max = 120) => String(v || '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max) || '—';
+
+async function pushAlert(text: string, link: string, fields?: AlertFields): Promise<AlertResult[]> {
+  const call = async (canal: string, url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<AlertResult> => {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6000);
-    return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(t));
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r = await fetch(url, { ...init, signal: ctrl.signal });
+      const body = (await r.text().catch(() => '')).slice(0, 200);
+      if (!r.ok) return { canal, ok: false, detalle: `HTTP ${r.status} ${body}`.trim() };
+      return { canal, ok: true };
+    } catch (e: any) {
+      return { canal, ok: false, detalle: e?.name === 'AbortError' ? 'Tiempo de espera agotado' : String(e?.message || e) };
+    } finally {
+      clearTimeout(t);
+    }
   };
-  const jobs: Array<Promise<unknown>> = [];
-  const tgToken = process.env.TELEGRAM_BOT_TOKEN;
-  const tgChat = process.env.TELEGRAM_CHAT_ID;
-  if (tgToken && tgChat) {
-    jobs.push(withTimeout(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+  const full = `${text}\n${link}`;
+  const jobs: Array<Promise<AlertResult>> = [];
+
+  const waToken = String(process.env.WA_TOKEN || '').trim();
+  const waPhoneId = String(process.env.WA_PHONE_ID || '').trim();
+  const waDest = String(process.env.WHATSAPP_TO || '').replace(/\D/g, '');
+  if (waToken && waPhoneId && waDest) {
+    const name = String(process.env.WA_TEMPLATE || 'aviso_pedido').trim();
+    const isHello = name === 'hello_world';
+    const lang = String(process.env.WA_TEMPLATE_LANG || (isHello ? 'en_US' : 'es_MX')).trim();
+    const ver = String(process.env.WA_API_VERSION || 'v23.0').trim();
+    const f = fields ?? { pedido: 'prueba', total: '$0', detalle: oneLine(text) };
+    const template: Record<string, unknown> = { name, language: { code: lang } };
+    if (!isHello) {
+      template.components = [{
+        type: 'body',
+        parameters: [oneLine(f.pedido, 30), oneLine(f.total, 30), oneLine(f.detalle)].map((t) => ({ type: 'text', text: t })),
+      }];
+    }
+    jobs.push(call('whatsapp-meta', `https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(waPhoneId)}/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: tgChat, text: `${text}\n${link}`, disable_web_page_preview: true }),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${waToken}` },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: waDest, type: 'template', template }),
     }));
   }
+
+  const gId = String(process.env.GREENAPI_ID || '').trim();
+  const gToken = String(process.env.GREENAPI_TOKEN || '').trim();
+  const waTo = String(process.env.WHATSAPP_TO || '').replace(/\D/g, '');
+  if (gId && gToken && waTo) {
+    const base = String(process.env.GREENAPI_URL || 'https://api.green-api.com').trim().replace(/\/+$/, '');
+    jobs.push(call('whatsapp-greenapi', `${base}/waInstance${encodeURIComponent(gId)}/sendMessage/${encodeURIComponent(gToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId: `${waTo}@c.us`, message: full, linkPreview: false }),
+    }));
+  }
+
   const cmbPhone = process.env.CALLMEBOT_PHONE;
   const cmbKey = process.env.CALLMEBOT_APIKEY;
   if (cmbPhone && cmbKey) {
-    jobs.push(withTimeout(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(cmbPhone)}&apikey=${encodeURIComponent(cmbKey)}&text=${encodeURIComponent(`${text}\n${link}`)}`));
+    jobs.push(call('whatsapp-callmebot', `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(cmbPhone)}&apikey=${encodeURIComponent(cmbKey)}&text=${encodeURIComponent(full)}`));
   }
+
+  const tgToken = process.env.TELEGRAM_BOT_TOKEN;
+  const tgChat = process.env.TELEGRAM_CHAT_ID;
+  if (tgToken && tgChat) {
+    jobs.push(call('telegram', `https://api.telegram.org/bot${tgToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: tgChat, text: full, disable_web_page_preview: true }),
+    }));
+  }
+
   const topic = process.env.NTFY_TOPIC;
   if (topic) {
-    jobs.push(withTimeout(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+    jobs.push(call('ntfy', `https://ntfy.sh/${encodeURIComponent(topic)}`, {
       method: 'POST',
       headers: { Title: 'Divina: pedido nuevo', Tags: 'shopping_bags', Click: link, Priority: 'high' },
       body: text,
     }));
   }
-  const out = await Promise.allSettled(jobs);
-  out.forEach((r) => { if (r.status === 'rejected') console.error('[pushAlert]', (r.reason as Error)?.message); });
+
+  const out = await Promise.all(jobs);
+  out.forEach((r) => { if (!r.ok) console.error('[pushAlert]', r.canal, r.detalle); });
+  return out;
 }
 
 /** Actualiza el pedido; si faltan columnas nuevas (migración pendiente) usa `fallback`. */
@@ -379,6 +442,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  // Prueba de avisos al celular (admin): manda un mensaje de prueba por cada canal configurado.
+  if (req.body?.type === 'alert-test') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!await hasAdminSession(req)) return res.status(401).json({ ok: false, error: 'Se requiere una sesión de administrador.' });
+    const results = await pushAlert('✅ Prueba de avisos de Divina Store. Así te llegará cada venta pagada.', ADMIN_URL, {
+      pedido: '#PRUEBA', total: '$1,234.00', detalle: '2 piezas · Cliente de prueba · Ciudad de México',
+    });
+    if (!results.length) return res.status(200).json({ ok: false, error: 'No hay ningún canal configurado en Vercel (faltan variables o falta Redeploy).', results });
+    return res.status(200).json({ ok: results.some((r) => r.ok), results });
+  }
+
   if (!process.env.RESEND_API_KEY) {
     return res.status(500).json({ ok: false, error: 'RESEND_API_KEY no está configurada en Vercel.' });
   }
@@ -530,9 +604,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await db.from('orders').update({ admin_notified_at: nowIso() }).eq('id', o.id);
         sent.push('admin');
         const units = (Array.isArray(o.items) ? o.items : []).reduce((s: number, i: any) => s + (Number(i?.quantity) || 1), 0);
+        const detail = `${units} pieza${units === 1 ? '' : 's'} · ${String(o.customer_name || 'Cliente').slice(0, 60)} · ${[o.customer_city, o.customer_state].filter(Boolean).join(', ')}`;
         await pushAlert(
-          `🛍️ Pedido nuevo #${shortId(o.id)} · ${money(o.total)}\n${units} pieza${units === 1 ? '' : 's'} · ${String(o.customer_name || 'Cliente').slice(0, 60)} · ${[o.customer_city, o.customer_state].filter(Boolean).join(', ')}`,
+          `🛍️ Pedido nuevo #${shortId(o.id)} · ${money(o.total)}\n${detail}`,
           ADMIN_URL,
+          { pedido: `#${shortId(o.id)}`, total: money(o.total), detalle: detail },
         );
       }
 

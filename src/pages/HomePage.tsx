@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { HeroSection } from '../sections/HeroSection';
+import { HeroSection, type HeroProductSlide } from '../sections/HeroSection';
 import { socialLinks } from '../components/SocialIcons';
 import { CategoriesSection } from '../sections/CategoriesSection';
 import { ProductListSection } from '../sections/ProductListSection';
 import { getCatalog, getCollections, getStoreConfig } from '../lib/queries';
-import { pickFeatured } from '../lib/featured';
+import { pickFeatured, shuffle } from '../lib/featured';
 import { supabase } from '../lib/supabase';
 import type { Product, Collection } from '../types';
 import { Seo } from '../components/Seo';
@@ -30,6 +30,7 @@ function parseOrder(cfg: Record<string, string> | null): string[] | null {
 
 export const HomePage: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   // Arranca con la copia local para que el hero y el orden no cambien al llegar la red.
   const [config, setConfig] = useState<Record<string, string>>(() => readCachedStoreConfig() ?? {});
@@ -37,7 +38,10 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     // Destacados: los que marcaste con "Home" (TOP_HOME) primero; si faltan, al azar uno por tipo de producto
-    getCatalog().then(all => setProducts(pickFeatured(all, { pinnedTags: ['TOP_HOME'], limit: 8 })));
+    getCatalog().then(all => {
+      setCatalog(all);
+      setProducts(pickFeatured(all, { pinnedTags: ['TOP_HOME'], limit: 8 }));
+    });
     getCollections().then(setCollections);
     getStoreConfig().then(cfg => {
       if (!Object.keys(cfg).length) return; // sin red: conserva la copia local
@@ -85,6 +89,48 @@ export const HomePage: React.FC = () => {
     if (order) setSectionOrder(order);
   };
 
+  // ── Carrusel de la tarjeta del hero (Admin → Inicio → Hero → Carrusel de la tarjeta) ──
+  // Recién llegados: los 4 que elijas; si no eliges, los últimos 4 agregados (en venta y con foto).
+  // Recomendaciones: las 4 que elijas; si no, los destacados del Home (TOP_HOME) y al azar por tipo.
+  // Al azar una sola vez por visita (no cambia mientras navegas o editas en el admin)
+  const autoReco = useMemo(
+    () => pickFeatured(shuffle(catalog.filter(p => p.in_stock && p.image_url)), { pinnedTags: ['TOP_HOME'], limit: 8 }),
+    [catalog],
+  );
+  const heroSlides = useMemo<HeroProductSlide[]>(() => {
+    if (config.hero_carousel === '0' || !catalog.length) return [];
+    const ok = catalog.filter(p => p.in_stock && p.image_url);
+    const byIds = (raw?: string) => (raw || '').split(',').map(x => x.trim()).filter(Boolean)
+      .map(id => ok.find(p => p.id === id)).filter((p): p is Product => Boolean(p));
+    const fill = (picked: Product[], pool: Product[]) => {
+      const out = [...picked];
+      for (const p of pool) { if (out.length >= 4) break; if (!out.some(x => x.id === p.id)) out.push(p); }
+      return out.slice(0, 4);
+    };
+    const latest = [...ok].sort((a, b) => String((b as { created_at?: string }).created_at || '').localeCompare(String((a as { created_at?: string }).created_at || '')));
+    const out: HeroProductSlide[] = [];
+    if (config.hero_new_on !== '0') {
+      const items = fill(byIds(config.hero_new_ids), latest);
+      if (items.length >= 2) out.push({
+        key: 'new', eyebrow: config.hero_new_eyebrow || 'RECIÉN LLEGADOS',
+        title: config.hero_new_title || 'Nuevos productos',
+        text: config.hero_new_text ?? 'Lo último que llegó a Divina, 100% original.',
+        link: { to: '/catalogo?orden=nuevos', label: 'Ver novedades' }, products: items,
+      });
+    }
+    if (config.hero_reco_on !== '0') {
+      const auto = autoReco;
+      const items = fill(byIds(config.hero_reco_ids), auto.filter(p => !out[0]?.products.some(x => x.id === p.id)).concat(auto));
+      if (items.length >= 2) out.push({
+        key: 'reco', eyebrow: config.hero_reco_eyebrow || 'TE RECOMENDAMOS',
+        title: config.hero_reco_title || 'Recomendaciones Divina',
+        text: config.hero_reco_text ?? 'Favoritos para armar tu rutina.',
+        link: { to: '/catalogo', label: 'Ver catálogo' }, products: items,
+      });
+    }
+    return out;
+  }, [catalog, config, autoReco]);
+
   const catConfigs: Record<string, string> = {};
   Object.keys(config).forEach(k => {
     if (k.startsWith('cat_subtitle_')) catConfigs[k] = config[k];
@@ -101,6 +147,8 @@ export const HomePage: React.FC = () => {
         btn1={config.hero_btn1 || undefined}
         btn2={config.hero_btn2 || undefined}
         socials={socialLinks(config)}
+        slides={heroSlides}
+        interval={Number(config.hero_carousel_interval) || 6}
       />
     ),
     'home-segmentos': (

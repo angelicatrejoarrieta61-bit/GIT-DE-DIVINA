@@ -249,7 +249,7 @@ export const CatalogPage: React.FC = () => {
           )}
         </div>
 
-        <div className="page-width section-sm">
+        <div className="page-width section-sm catalog-page__body">
           {/* Barra de filtros */}
           <div className="catalog-filters" role="search">
             <div className="catalog-filters__top">

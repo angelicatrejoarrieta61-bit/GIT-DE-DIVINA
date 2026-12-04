@@ -1107,6 +1107,36 @@ export const AdminConfig: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* ── Carrusel de la tarjeta: Principal · Recién llegados · Recomendaciones ── */}
+                  <div style={box}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <h3 style={{ fontSize: 14, margin: 0 }}>Carrusel de la tarjeta</h3>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={configs.hero_carousel !== '0'} onChange={e => updateConfig('hero_carousel', e.target.checked ? '1' : '0')} /> Activo
+                      </label>
+                    </div>
+                    {configs.hero_carousel !== '0' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div>
+                          <label style={lbl}>Tiempo por diapositiva</label>
+                          <select className="input-dark" value={configs.hero_carousel_interval || '6'} onChange={e => updateConfig('hero_carousel_interval', e.target.value)}>
+                            {['4', '5', '6', '7', '8', '10', '12'].map(v => <option key={v} value={v}>{v} segundos</option>)}
+                          </select>
+                        </div>
+                        <HeroSlideEditor
+                          prefix="hero_new" label="2 · Recién llegados" configs={configs} updateConfig={updateConfig} products={adminProducts}
+                          defaults={{ eyebrow: 'RECIÉN LLEGADOS', title: 'Nuevos productos', text: 'Lo último que llegó a Divina, 100% original.' }}
+                          autoHint="Vacío = los últimos 4 productos agregados (en venta y con foto)."
+                        />
+                        <HeroSlideEditor
+                          prefix="hero_reco" label="3 · Recomendaciones" configs={configs} updateConfig={updateConfig} products={adminProducts}
+                          defaults={{ eyebrow: 'TE RECOMENDAMOS', title: 'Recomendaciones Divina', text: 'Favoritos para armar tu rutina.' }}
+                          autoHint="Vacío = tus destacados del Home (etiqueta Home) y, si faltan, al azar uno por tipo de producto."
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div style={box}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                       <h3 style={{ fontSize: 14, margin: 0 }}>Posición de la Tarjeta</h3>
@@ -1744,3 +1774,65 @@ export const AdminConfig: React.FC = () => {
     </div>
   );
 };
+
+/* ── Editor de una diapositiva de productos del carrusel del hero ── */
+function HeroSlideEditor({ prefix, label, configs, updateConfig, products, defaults, autoHint }: {
+  prefix: 'hero_new' | 'hero_reco';
+  label: string;
+  configs: Record<string, string>;
+  updateConfig: (key: string, value: string) => void;
+  products: Product[];
+  defaults: { eyebrow: string; title: string; text: string };
+  autoHint: string;
+}) {
+  const on = configs[`${prefix}_on`] !== '0';
+  const ids = (configs[`${prefix}_ids`] || '').split(',').map(x => x.trim());
+  const slots = [0, 1, 2, 3].map(i => ids[i] || '');
+  const options = [...products].sort((a, b) => Number(Boolean(b.in_stock)) - Number(Boolean(a.in_stock)) || a.name.localeCompare(b.name, 'es'));
+  const setSlot = (i: number, v: string) => {
+    const next = [...slots];
+    next[i] = v;
+    updateConfig(`${prefix}_ids`, next.some(Boolean) ? next.join(',') : '');
+  };
+  const field = { fontSize: 10, fontWeight: 700 as const, display: 'block' as const, marginBottom: 4 };
+  return (
+    <div style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.15)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <strong style={{ fontSize: 12.5 }}>{label}</strong>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+          <input type="checkbox" checked={on} onChange={e => updateConfig(`${prefix}_on`, e.target.checked ? '1' : '0')} /> Mostrar
+        </label>
+      </div>
+      {on && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div>
+              <label style={field}>Etiqueta</label>
+              <input className="input-dark" value={configs[`${prefix}_eyebrow`] ?? ''} placeholder={defaults.eyebrow} onChange={e => updateConfig(`${prefix}_eyebrow`, e.target.value)} />
+            </div>
+            <div>
+              <label style={field}>Título</label>
+              <input className="input-dark" value={configs[`${prefix}_title`] ?? ''} placeholder={defaults.title} onChange={e => updateConfig(`${prefix}_title`, e.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label style={field}>Texto</label>
+            <input className="input-dark" value={configs[`${prefix}_text`] ?? ''} placeholder={defaults.text} onChange={e => updateConfig(`${prefix}_text`, e.target.value)} />
+          </div>
+          <div>
+            <label style={field}>Productos (4)</label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {slots.map((v, i) => (
+                <select key={i} className="input-dark" value={v} onChange={e => setSlot(i, e.target.value)} aria-label={`Producto ${i + 1}`}>
+                  <option value="">Automático</option>
+                  {options.map(p => <option key={p.id} value={p.id}>{p.in_stock ? '' : '(agotado) '}{p.name}</option>)}
+                </select>
+              ))}
+            </div>
+            <p style={{ margin: '6px 0 0', fontSize: 11, opacity: 0.6 }}>{autoHint} Los agotados o sin foto se saltan.</p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

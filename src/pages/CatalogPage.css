@@ -42,9 +42,16 @@
 
 
 /* ── Filtros del catálogo (dic-2026) ── */
-.catalog-filters { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; padding: 12px; border-radius: 16px;
-  background: color-mix(in srgb, var(--b-green-950, #08130f) 86%, transparent); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  border: 1px solid rgba(195,209,179,0.14); box-shadow: 0 16px 40px -24px rgba(0,0,0,0.7); }
+.catalog-page { overflow-x: clip; }
+.catalog-page__body { padding-top: 12px; }
+/* Franja verde de orilla a orilla que se difumina hacia la izquierda y la derecha (sin caja) */
+.catalog-filters { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; padding: 14px 0; }
+.catalog-filters::before {
+  content: ''; position: absolute; z-index: -1; top: 0; bottom: 0; left: 50%; width: 100vw; transform: translateX(-50%); pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(8,19,15,0.92) 22%, rgba(8,19,15,0.92) 78%, transparent 100%);
+  border-top: 1px solid; border-bottom: 1px solid;
+  border-image: linear-gradient(90deg, transparent, rgba(195,209,179,0.18) 30%, rgba(195,209,179,0.18) 70%, transparent) 1;
+}
 .catalog-filters__top { display: flex; align-items: center; gap: 10px; }
 .catalog-filters__top .catalog-page__search-input { flex: 1; max-width: none; }
 .catalog-filters__toggle, .catalog-filters__sort select, .catalog-filters__select select {
@@ -97,3 +104,15 @@
   .catalog-filters__select select { min-width: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .catalog-filters__panel, .catalog-chip, .catalog-switch span, .catalog-switch span::after { transition: none; } }
+
+
+/* Buscador legible + etiquetas más claras (dic-2026, medido en el sitio: placeholder 30 % y etiquetas 10.5px al 50 %) */
+.catalog-filters .catalog-page__search-input {
+  height: 42px; padding: 0 18px 0 44px; border-radius: 100px; font-size: 14.5px; color: #efece6;
+  background: rgba(255,255,255,0.07) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23c3d1b3' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 17px center;
+  border: 1px solid rgba(195,209,179,0.3);
+}
+.catalog-filters .catalog-page__search-input::placeholder { color: rgba(239,236,230,0.68); opacity: 1; }
+.catalog-filters .catalog-page__search-input:focus { outline: none; border-color: var(--b-sage-light, #c3d1b3); background-color: rgba(255,255,255,0.1); box-shadow: 0 0 0 3px rgba(195,209,179,0.15); }
+.catalog-filters__label, .catalog-filters__sort span { font-size: 11.5px; color: rgba(239,236,230,0.78); }
+.catalog-filters .catalog-page__search-count { font-size: 12px; color: rgba(239,236,230,0.75); }

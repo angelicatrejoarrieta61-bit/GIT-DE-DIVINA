@@ -1,8 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { getImageUrl, getImageSrcSet } from '../lib/supabase';
 import { SocialIcon, type SocialLink } from '../components/SocialIcons';
+import type { Product } from '../types';
 import './HeroSection.css';
+
+/** Diapositiva de productos dentro de la tarjeta de cristal (Recién llegados, Recomendaciones). */
+export interface HeroProductSlide {
+  key: string;
+  eyebrow: string;
+  title: string;
+  text?: string;
+  link: { to: string; label: string };
+  products: Product[];
+}
 
 interface Props {
   imageUrl?: string;
@@ -11,7 +22,13 @@ interface Props {
   btn1?: string;
   btn2?: string;
   socials?: SocialLink[];
+  /** Diapositivas extra (si hay): la tarjeta se vuelve carrusel con la diapositiva principal primero. */
+  slides?: HeroProductSlide[];
+  /** Segundos por diapositiva (4–12). */
+  interval?: number;
 }
+
+const money = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 });
 
 export const HeroSection: React.FC<Props> = ({
   imageUrl,
@@ -20,7 +37,24 @@ export const HeroSection: React.FC<Props> = ({
   btn1 = 'Explorar Catálogo',
   btn2 = 'Ver Cremas & Sérums',
   socials = [],
+  slides = [],
+  interval = 6,
 }) => {
+  // ── Carrusel de la tarjeta: cambio suave (fundido + desliz corto), pausa al pasar el cursor o al enfocar ──
+  const total = 1 + slides.length;
+  const [active, setActive] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const go = useCallback((i: number) => setActive(((i % total) + total) % total), [total]);
+  useEffect(() => { if (active >= total) setActive(0); }, [active, total]);
+  useEffect(() => {
+    if (total < 2 || paused || reduced) return;
+    const t = window.setTimeout(() => go(active + 1), Math.min(12, Math.max(4, interval)) * 1000);
+    return () => window.clearTimeout(t);
+  }, [active, total, paused, reduced, interval, go]);
+  // Deslizar con el dedo en celular
+  const touchX = useRef<number | null>(null);
+
   const [leftColor, setLeftColor] = useState('rgba(6,6,6,1)');
   const [rightColor, setRightColor] = useState('rgba(6,6,6,1)');
 
@@ -103,7 +137,7 @@ export const HeroSection: React.FC<Props> = ({
       mo.disconnect();
       ro.disconnect();
     };
-  }, [title, subtitle, btn1, btn2]);
+  }, [title, subtitle, btn1, btn2, slides.length]);
 
   return (
     <section 
@@ -161,7 +195,26 @@ export const HeroSection: React.FC<Props> = ({
 
       {/* Content */}
       <div className="hero__container page-width">
-        <div ref={cardRef} className="hero__content glass">
+        <div
+          ref={cardRef}
+          className={`hero__content glass ${total > 1 ? 'is-carousel' : ''}`}
+          style={{ '--hero-dur': `${Math.min(12, Math.max(4, interval))}s` } as React.CSSProperties}
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onFocus={() => setPaused(true)}
+          onBlur={() => setPaused(false)}
+          onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => {
+            if (touchX.current === null) return;
+            const dx = e.changedTouches[0].clientX - touchX.current;
+            touchX.current = null;
+            if (Math.abs(dx) > 40) go(active + (dx < 0 ? 1 : -1));
+          }}
+          aria-roledescription={total > 1 ? 'carrusel' : undefined}
+        >
+          <div className="hero__slides">
+            {/* 1 · Principal (texto y botones del admin; conserva el H1 de la página) */}
+            <div className={`hero__slide ${active === 0 ? 'is-active' : ''}`} aria-hidden={active !== 0} inert={active !== 0} role={total > 1 ? 'group' : undefined} aria-label={total > 1 ? `1 de ${total}` : undefined}>
           <div className="hero__label">
             <span className="hero__label-line" />
             NUEVA COLECCIÓN 2026
@@ -186,6 +239,58 @@ export const HeroSection: React.FC<Props> = ({
             <Link to="/catalogo" className="btn btn-primary">{btn1}</Link>
             <Link to="/coleccion/cremas-faciales" className="btn btn-outline">{btn2}</Link>
           </div>
+            </div>
+
+            {/* 2…n · Productos */}
+            {slides.map((sl, i) => (
+              <div key={sl.key} className={`hero__slide hero__slide--products ${active === i + 1 ? 'is-active' : ''}`} aria-hidden={active !== i + 1} inert={active !== i + 1} role="group" aria-label={`${i + 2} de ${total}: ${sl.title}`}>
+                <div className="hero__label">
+                  <span className="hero__label-line" />
+                  {sl.eyebrow}
+                </div>
+                <h2 className="hero__heading hero__heading--sm">
+                  {sl.title.includes(' ') ? (
+                    <>
+                      {sl.title.split(' ').slice(0, -1).join(' ')}{' '}
+                      <span className="hero__heading-accent">{sl.title.split(' ').slice(-1)[0]}</span>
+                    </>
+                  ) : <span className="hero__heading-accent">{sl.title}</span>}
+                </h2>
+                {sl.text && <p className="hero__text hero__text--sm">{sl.text}</p>}
+                <ul className="hero__products">
+                  {sl.products.slice(0, 4).map((p, j) => (
+                    <li key={p.id} style={{ '--d': `${j * 90}ms` } as React.CSSProperties}>
+                      <Link to={`/producto/${p.slug}`} className="hero__product">
+                        <span className="hero__product-img">
+                          {p.image_url
+                            ? <img src={getImageUrl(p.image_url, { width: 300, quality: 75 })} alt="" loading="lazy" />
+                            : <span aria-hidden="true">🌿</span>}
+                        </span>
+                        <span className="hero__product-name">{p.name}</span>
+                        <span className="hero__product-price">{money(p.price)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Link to={sl.link.to} className="hero__products-more">{sl.link.label} <span aria-hidden="true">→</span></Link>
+              </div>
+            ))}
+          </div>
+
+          {total > 1 && (
+            <div className="hero__dots" role="tablist" aria-label="Cambiar diapositiva">
+              {Array.from({ length: total }).map((_, i) => (
+                <button
+                  key={i} type="button" role="tab" aria-selected={active === i}
+                  aria-label={i === 0 ? 'Principal' : slides[i - 1].title}
+                  className={`hero__dot ${active === i ? 'is-active' : ''} ${paused || reduced ? 'is-paused' : ''}`}
+                  onClick={() => go(i)}
+                >
+                  <span />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </section>
