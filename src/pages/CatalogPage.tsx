@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link } from 'react-router-dom';
-import { getProducts, getStoreConfig } from '../lib/queries';
+import { getCatalog, getStoreConfig } from '../lib/queries';
 import { getImageUrl, supabase } from '../lib/supabase';
 import { ProductCard } from '../components/ProductCard';
 import type { Product } from '../types';
@@ -17,7 +17,8 @@ export const CatalogPage: React.FC = () => {
   const [config, setConfig] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    getProducts(48).then(p => { setProducts(p); setLoading(false); });
+    // Todo el catálogo (en venta primero; los agotados al final con su etiqueta)
+    getCatalog().then(p => { setProducts(p); setLoading(false); });
   }, []);
 
   useEffect(() => {
@@ -169,7 +170,7 @@ export const CatalogPage: React.FC = () => {
                 <p className="collection-page__desc muted-text">{catSub}</p>
               )}
               <p className="collection-page__count muted-text" style={{ marginTop: 12, fontSize: 11, letterSpacing: '0.1em' }}>
-                {loading ? '...' : `${filtered.length} PRODUCTOS`}
+                {loading ? '...' : `${filtered.length} PRODUCTOS · ${filtered.filter(p => p.in_stock).length} DISPONIBLES`}
               </p>
             </div>
           )}
@@ -186,7 +187,7 @@ export const CatalogPage: React.FC = () => {
               aria-label="Buscar productos en Divina Store MX"
             />
             <span className="catalog-page__search-count muted-text">
-              {filtered.length} productos
+              {filtered.length} productos · {filtered.filter(p => p.in_stock).length} disponibles
             </span>
           </div>
 

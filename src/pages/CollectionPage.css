@@ -139,3 +139,16 @@
   }
 }
 @media (max-width: 480px)  { .collection-page__grid { gap: 12px; } }
+
+
+/* ── Destacados de la colección (dic-2026) ── */
+.collection-featured { position: relative; padding: 34px 0 10px; background:
+  radial-gradient(120% 90% at 0% 0%, rgba(156,175,136,0.14), transparent 55%),
+  linear-gradient(180deg, var(--b-green-950, #08130f) 0%, transparent 100%); }
+.collection-featured__head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 22px; }
+.collection-featured__eyebrow { font-family: var(--f-sub); font-size: 11px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--b-sage, #9caf88); display: inline-flex; align-items: center; gap: 10px; }
+.collection-featured__eyebrow::before { content: ''; width: 28px; height: 1px; background: currentColor; }
+.collection-featured__title { margin: 0; font-family: var(--f-heading); font-size: clamp(22px, 2.6vw, 32px); font-weight: 500; text-transform: uppercase; letter-spacing: 0.02em; color: var(--b-cream, #efece6); }
+.collection-featured__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px 24px; }
+@media (max-width: 1024px) { .collection-featured__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 768px) { .collection-featured__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } .collection-featured { padding-top: 24px; } }

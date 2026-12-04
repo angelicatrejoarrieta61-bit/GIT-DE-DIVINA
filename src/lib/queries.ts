@@ -58,16 +58,39 @@ export const getProducts = async (limit = 48): Promise<Product[]> => {
   }
 };
 
-export const getProductsByCollection = async (collectionSlug: string): Promise<Product[]> => {
+/**
+ * Catálogo completo para la tienda: TODOS los productos (en venta y agotados), en venta primero.
+ * Los agotados se muestran con "Agotado" y no se pueden agregar al carrito; así el catálogo no "desaparece"
+ * cuando la revisión automática retira un producto sin proveedor.
+ */
+export const getCatalog = async (limit = 1000): Promise<Product[]> => {
+  try {
+    const { data, error } = await supabase
+      .from('products')
+      .select('*, collection:collections!category(id,name,slug)')
+      .order('in_stock', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) { console.error(error); return []; }
+    return data ?? [];
+  } catch (err) {
+    console.error('getCatalog error:', err);
+    return [];
+  }
+};
+
+export const getProductsByCollection = async (collectionSlug: string, opts: { includeOutOfStock?: boolean } = {}): Promise<Product[]> => {
   try {
     // 1. Intentar obtener la colección primero (falla si hay RLS en collections)
     const col = await getCollectionBySlug(collectionSlug);
       
-    // 2. Traer productos con su colección anidada
-    const { data, error } = await supabase
+    // 2. Traer productos con su colección anidada (con agotados si se pide, en venta primero)
+    let q = supabase
       .from('products')
-      .select('*, collection:collections!category(id,name,slug)')
-      .eq('in_stock', true)
+      .select('*, collection:collections!category(id,name,slug)');
+    if (!opts.includeOutOfStock) q = q.eq('in_stock', true);
+    const { data, error } = await q
+      .order('in_stock', { ascending: false })
       .order('created_at', { ascending: false });
       
     if (error) { console.error(error); return []; }

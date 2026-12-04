@@ -45,6 +45,7 @@ export const ProductCard: React.FC<Props> = ({ product, featured }) => {
 
         {/* Badges */}
         <div className="product-card__badges">
+          {featured && product.in_stock && <span className="badge badge-featured"><span aria-hidden="true">★</span> Destacado</span>}
           {discount && <span className="badge badge-lime badge-discount">-{discount}%</span>}
           {!product.in_stock && <span className="badge badge-dark">Agotado</span>}
           {product.tags?.find(t => t && typeof t === 'string' && t.startsWith('BADGE:')) && (

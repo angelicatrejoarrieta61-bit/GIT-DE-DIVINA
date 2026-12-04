@@ -9,6 +9,7 @@ import { Seo } from '../components/Seo';
 import { buildCollectionSemantic } from '../lib/useSemantic';
 import { collectionPath } from '../lib/seoRules';
 import { NotFoundPage } from './NotFoundPage';
+import { pickFeatured } from '../lib/featured';
 import './CollectionPage.css';
 
 export const CollectionPage: React.FC = () => {
@@ -55,8 +56,9 @@ export const CollectionPage: React.FC = () => {
     setLoading(true);
     
     const fetchRelatedAndProducts = async () => {
+      // Todos los productos del tipo (en venta primero; agotados al final con su etiqueta)
       const [prods, col] = await Promise.all([
-        getProductsByCollection(slug),
+        getProductsByCollection(slug, { includeOutOfStock: true }),
         getCollectionBySlug(slug)
       ]);
       
@@ -64,12 +66,20 @@ export const CollectionPage: React.FC = () => {
       
       setProducts(prods);
       setCollection(finalCol);
+
+      // Destacados: los que marcaste en el admin para esta colección (REL_<colección>) y, si faltan, al azar
+      // entre los de este tipo que están en venta. Nunca se lleva todos: deja la mayoría en la lista de abajo.
+      const pinTags = [...new Set([slug, finalCol?.slug, finalCol?.id].filter(Boolean).map(k => `REL_${k}`))];
       const { data } = await supabase
         .from('products')
         .select('*, collection:collections!category(id,name,slug)')
-        .contains('tags', [`REL_${slug}`])
+        .overlaps('tags', pinTags)
         .eq('in_stock', true);
-      setRelated(data ?? []);
+      const pinned = data ?? [];
+      const pool = [...pinned, ...prods.filter(p => !pinned.some(x => x.id === p.id))];
+      const available = prods.filter(p => p.in_stock).length;
+      const limit = Math.min(4, Math.max(pinned.length, Math.floor(available / 2)));
+      setRelated(limit > 0 ? pickFeatured(pool, { pinnedTags: pinTags, limit }) : []);
       setLoading(false);
     };
 
@@ -175,23 +185,24 @@ export const CollectionPage: React.FC = () => {
               <p className="collection-page__desc muted-text">{catSub}</p>
             )}
             <p className="collection-page__count muted-text" style={{ marginTop: 12, fontSize: 11, letterSpacing: '0.1em' }}>
-              {loading ? '...' : `${products.length} PRODUCTOS`}
+              {loading ? '...' : `${products.length} PRODUCTOS · ${products.filter(p => p.in_stock).length} DISPONIBLES`}
             </p>
           </div>
         )}
       </div>
 
       {related.length > 0 && (
-        <div style={{ background: '#0a0a0a', padding: '24px 0 0' }}>
+        <section className="collection-featured" aria-labelledby="col-featured-title">
           <div className="page-width">
-            <h2 style={{ fontFamily: 'var(--f-heading)', fontSize: 24, marginBottom: 24, paddingLeft: 10, borderLeft: '2px solid var(--c-lime)' }}>
-              Destacados
-            </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16 }}>
+            <header className="collection-featured__head">
+              <span className="collection-featured__eyebrow">Selección Divina</span>
+              <h2 id="col-featured-title" className="collection-featured__title">Destacados de {collection?.name ?? 'esta colección'}</h2>
+            </header>
+            <div className="collection-featured__grid">
               {related.map(p => <ProductCard key={p.id} product={p} featured={true} />)}
             </div>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Products */}

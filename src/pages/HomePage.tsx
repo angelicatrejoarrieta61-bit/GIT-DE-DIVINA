@@ -4,7 +4,8 @@ import { HeroSection } from '../sections/HeroSection';
 import { socialLinks } from '../components/SocialIcons';
 import { CategoriesSection } from '../sections/CategoriesSection';
 import { ProductListSection } from '../sections/ProductListSection';
-import { getBestSellers, getCollections, getStoreConfig } from '../lib/queries';
+import { getCatalog, getCollections, getStoreConfig } from '../lib/queries';
+import { pickFeatured } from '../lib/featured';
 import { supabase } from '../lib/supabase';
 import type { Product, Collection } from '../types';
 import { Seo } from '../components/Seo';
@@ -35,7 +36,8 @@ export const HomePage: React.FC = () => {
   const [sectionOrder, setSectionOrder] = useState<string[]>(() => parseOrder(readCachedStoreConfig()) ?? DEFAULT_ORDER);
 
   useEffect(() => {
-    getBestSellers(20).then(setProducts);
+    // Destacados: los que marcaste con "Home" (TOP_HOME) primero; si faltan, al azar uno por tipo de producto
+    getCatalog().then(all => setProducts(pickFeatured(all, { pinnedTags: ['TOP_HOME'], limit: 8 })));
     getCollections().then(setCollections);
     getStoreConfig().then(cfg => {
       if (!Object.keys(cfg).length) return; // sin red: conserva la copia local
