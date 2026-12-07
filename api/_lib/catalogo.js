@@ -2,10 +2,12 @@
 // Sin dependencias: usa el fetch nativo de Node 18+ y la API REST de Supabase.
 // Solo LECTURA. Nunca usa la service_role key ni claves privadas.
 //
-// Variables de entorno necesarias en Vercel:
-//   SUPABASE_URL       -> https://zqxhatthhmjrakfqjngc.supabase.co
-//   SUPABASE_ANON_KEY  -> la anon key PÚBLICA (la misma que ya usa el sitio
-//                          en el navegador; está en el bundle JS público).
+// Variables de entorno necesarias en Vercel (basta con uno de los dos
+// pares; el sitio usa los de VITE_):
+//   SUPABASE_URL / VITE_SUPABASE_URL       -> https://zqxhatthhmjrakfqjngc.supabase.co
+//   SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY -> la anon key PÚBLICA (la
+//                          misma que ya usa el sitio en el navegador; está
+//                          en el bundle JS público).
 //                          NO es la service_role key.
 
 export const SITE_URL = 'https://www.divinastore.com.mx';
@@ -34,11 +36,13 @@ const COLUMNS = [
  * Devuelve los productos ya mapeados a un formato limpio.
  */
 export async function getCatalogo() {
-  const url = process.env.SUPABASE_URL;
-  const anonKey = process.env.SUPABASE_ANON_KEY;
+  const url =
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const anonKey =
+    process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!url || !anonKey) {
     throw new Error(
-      'Faltan las variables de entorno SUPABASE_URL y SUPABASE_ANON_KEY en Vercel.',
+      'Faltan las variables de entorno SUPABASE_URL y SUPABASE_ANON_KEY (o VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY) en Vercel.',
     );
   }
 
