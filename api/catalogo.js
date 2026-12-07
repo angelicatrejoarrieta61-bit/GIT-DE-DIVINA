@@ -36,6 +36,9 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[api/catalogo]', err);
-    return res.status(500).json({ error: 'No se pudo leer el catálogo.' });
+    return res.status(500).json({
+      error: 'No se pudo leer el catálogo.',
+      detalle: err && err.message ? err.message : String(err),
+    });
   }
 }

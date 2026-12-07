@@ -2,8 +2,8 @@
 // Sin dependencias: usa el fetch nativo de Node 18+ y la API REST de Supabase.
 // Solo LECTURA. Nunca usa la service_role key ni claves privadas.
 //
-// Variables de entorno necesarias en Vercel (basta con uno de los dos
-// pares; el sitio usa los de VITE_):
+// Variables de entorno en Vercel (opcionales: si faltan o están mal se usa
+// el respaldo público de abajo; el sitio usa las de VITE_):
 //   SUPABASE_URL / VITE_SUPABASE_URL       -> https://zqxhatthhmjrakfqjngc.supabase.co
 //   SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY -> la anon key PÚBLICA (la
 //                          misma que ya usa el sitio en el navegador; está
@@ -30,41 +30,68 @@ const COLUMNS = [
   'category',
 ].join(',');
 
+// Respaldo público: es la misma anon key que ya va en el bundle JS del
+// sitio (cualquiera la ve con F12). Solo da lectura a lo que RLS permite.
+const PUBLIC_URL = 'https://zqxhatthhmjrakfqjngc.supabase.co';
+const PUBLIC_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpxeGhhdHRoaG1qcmFrZnFqbmdjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY1NjAwMDAsImV4cCI6MjA5MjEzNjAwMH0.6bC3XVEBl7VxdAovLSbyGCIYh67_z2A2VxFdBD1s52g';
+
+/** Quita espacios, comillas y saltos de línea que a veces se cuelan al pegar en Vercel. */
+function clean(v) {
+  return String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
 /**
  * Lee el catálogo visible del sitio (el mismo filtro que usa la tienda:
  * in_stock = true, ordenado por fecha de creación descendente).
  * Devuelve los productos ya mapeados a un formato limpio.
+ *
+ * Prueba las llaves en orden (la del sitio primero) y si una responde
+ * 401/403 pasa a la siguiente; así una variable vieja o mal pegada en
+ * Vercel ya no tumba el catálogo.
  */
 export async function getCatalogo() {
-  const url =
-    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const anonKey =
-    process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    throw new Error(
-      'Faltan las variables de entorno SUPABASE_URL y SUPABASE_ANON_KEY (o VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY) en Vercel.',
-    );
-  }
+  const url = (
+    clean(process.env.VITE_SUPABASE_URL) ||
+    clean(process.env.SUPABASE_URL) ||
+    PUBLIC_URL
+  ).replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
+
+  const keys = [
+    clean(process.env.VITE_SUPABASE_ANON_KEY),
+    clean(process.env.SUPABASE_ANON_KEY),
+    PUBLIC_ANON_KEY,
+  ].filter((k, i, all) => k && all.indexOf(k) === i);
 
   const endpoint =
-    `${url.replace(/\/+$/, '')}/rest/v1/products` +
+    `${url}/rest/v1/products` +
     `?select=${encodeURIComponent(COLUMNS)}` +
     `&in_stock=eq.true&order=created_at.desc&limit=1000`;
 
-  const res = await fetch(endpoint, {
-    headers: {
-      apikey: anonKey,
-      Authorization: `Bearer ${anonKey}`,
-      Accept: 'application/json',
-    },
-  });
-
-  if (!res.ok) {
-    throw new Error(`Supabase respondió ${res.status} al leer products.`);
+  let ultimoError = 'sin respuesta';
+  for (const key of keys) {
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${key}`,
+          Accept: 'application/json',
+        },
+      });
+    } catch (e) {
+      ultimoError = `fetch falló hacia ${url}: ${e && e.message ? e.message : e}`;
+      continue;
+    }
+    if (res.ok) {
+      const rows = await res.json();
+      return rows.map(mapProduct);
+    }
+    const cuerpo = (await res.text().catch(() => '')).slice(0, 200);
+    ultimoError = `Supabase respondió ${res.status} al leer products: ${cuerpo}`;
+    if (res.status !== 401 && res.status !== 403) break;
   }
-
-  const rows = await res.json();
-  return rows.map(mapProduct);
+  throw new Error(ultimoError);
 }
 
 /** Mapea una fila de Supabase al formato público del catálogo. */

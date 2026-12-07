@@ -27,6 +27,8 @@ export default async function handler(req, res) {
     return res.status(200).send(toCsv(items));
   } catch (err) {
     console.error('[api/catalogo.csv]', err);
-    return res.status(500).send('No se pudo leer el catálogo.');
+    return res
+      .status(500)
+      .send(`No se pudo leer el catálogo. ${err && err.message ? err.message : ''}`);
   }
 }
