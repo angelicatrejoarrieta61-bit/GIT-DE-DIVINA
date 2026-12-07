@@ -44,14 +44,15 @@ export const HeroSection: React.FC<Props> = ({
   const total = 1 + slides.length;
   const [active, setActive] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const go = useCallback((i: number) => setActive(((i % total) + total) % total), [total]);
   useEffect(() => { if (active >= total) setActive(0); }, [active, total]);
+  // Sigue avanzando aunque el sistema pida "menos movimiento" (Firefox/Windows lo reporta seguido):
+  // en ese caso el CSS cambia el desliz por un fundido simple.
   useEffect(() => {
-    if (total < 2 || paused || reduced) return;
+    if (total < 2 || paused) return;
     const t = window.setTimeout(() => go(active + 1), Math.min(12, Math.max(4, interval)) * 1000);
     return () => window.clearTimeout(t);
-  }, [active, total, paused, reduced, interval, go]);
+  }, [active, total, paused, interval, go]);
   // Deslizar con el dedo en celular
   const touchX = useRef<number | null>(null);
 
@@ -199,10 +200,11 @@ export const HeroSection: React.FC<Props> = ({
           ref={cardRef}
           className={`hero__content glass ${total > 1 ? 'is-carousel' : ''}`}
           style={{ '--hero-dur': `${Math.min(12, Math.max(4, interval))}s` } as React.CSSProperties}
-          onMouseEnter={() => setPaused(true)}
-          onMouseLeave={() => setPaused(false)}
-          onFocus={() => setPaused(true)}
-          onBlur={() => setPaused(false)}
+          // Pausa solo con cursor real encima o con foco de teclado (no al hacer clic ni con el dedo)
+          onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPaused(true); }}
+          onPointerLeave={(e) => { if (e.pointerType === 'mouse') setPaused(false); }}
+          onFocus={(e) => { if ((e.target as HTMLElement).matches?.(':focus-visible')) setPaused(true); }}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPaused(false); }}
           onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
           onTouchEnd={(e) => {
             if (touchX.current === null) return;
@@ -279,11 +281,12 @@ export const HeroSection: React.FC<Props> = ({
 
           {total > 1 && (
             <div className="hero__dots" role="tablist" aria-label="Cambiar diapositiva">
+              <span className="hero__count" aria-hidden="true"><b>{String(active + 1).padStart(2, '0')}</b> / {String(total).padStart(2, '0')}</span>
               {Array.from({ length: total }).map((_, i) => (
                 <button
                   key={i} type="button" role="tab" aria-selected={active === i}
                   aria-label={i === 0 ? 'Principal' : slides[i - 1].title}
-                  className={`hero__dot ${active === i ? 'is-active' : ''} ${paused || reduced ? 'is-paused' : ''}`}
+                  className={`hero__dot ${active === i ? 'is-active' : ''} ${paused ? 'is-paused' : ''}`}
                   onClick={() => go(i)}
                 >
                   <span />
