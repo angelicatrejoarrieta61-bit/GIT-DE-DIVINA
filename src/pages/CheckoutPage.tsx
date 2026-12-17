@@ -11,6 +11,7 @@ import './CheckoutPage.css';
 import { analyticsItems, trackEvent } from '../lib/analytics';
 import { getPromoterCode, normalizePromoterCode, savePromoterCode } from '../lib/promoterTracking';
 import { couponLabel, isShippingCoupon } from '../lib/coupons';
+import { PRIVACY_PATH, TERMS_PATH } from '../lib/legal.js';
 
 const MEXICAN_STATES = [
   'Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua',
@@ -668,9 +669,9 @@ export const CheckoutPage: React.FC = () => {
 
                 <p className="cv2__terms">
                   Al hacer clic en pagar, aceptas nuestros{' '}
-                  <a href="/terminos" target="_blank" rel="noreferrer">Términos y Condiciones</a>{' '}
+                  <a href={TERMS_PATH} target="_blank" rel="noreferrer">Términos y Condiciones</a>{' '}
                   y{' '}
-                  <a href="/privacidad" target="_blank" rel="noreferrer">Aviso de Privacidad</a>.
+                  <a href={PRIVACY_PATH} target="_blank" rel="noreferrer">Aviso de Privacidad</a>.
                 </p>
               </div>
             </section>

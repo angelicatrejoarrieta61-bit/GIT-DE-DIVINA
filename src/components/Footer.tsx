@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { getStoreConfig } from '../lib/queries';
 import { getImageUrl, supabase } from '../lib/supabase';
 import { LegalModal } from './LegalModal';
+import { PRIVACY_PATH, TERMS_PATH } from '../lib/legal.js';
 import { ContactModal } from './ContactModal';
 import { socialLinks, SocialIcon } from './SocialIcons';
 import './Footer.css';
@@ -312,9 +313,16 @@ export const Footer: React.FC = () => {
 
       {/* ── Bottom bar ── */}
       <div className="divina-footer__bottom">
-        <p className="divina-footer__copy">
-          <em>Divina store®, todos los Derechos reservados {new Date().getFullYear()} ©</em>
-        </p>
+        <div className="divina-footer__legal-wrap">
+          <p className="divina-footer__copy">
+            <em>Divina store®, todos los Derechos reservados {new Date().getFullYear()} ©</em>
+          </p>
+          <nav className="divina-footer__legal" aria-label="Legales">
+            <Link to={PRIVACY_PATH} className="divina-footer__legal-link">Aviso de privacidad</Link>
+            <span className="divina-footer__legal-sep" aria-hidden="true">·</span>
+            <Link to={TERMS_PATH} className="divina-footer__legal-link">Términos y condiciones</Link>
+          </nav>
+        </div>
 
         <div className="divina-footer__socials" role="list" aria-label="Redes sociales">
           {socialLinks(configs).map((l) => (

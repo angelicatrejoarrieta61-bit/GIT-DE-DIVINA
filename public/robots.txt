@@ -1,3 +1,13 @@
+# Divina Store MX — reglas para buscadores
+# Todo lo público se indexa; solo se bloquea lo privado (admin, pago, pedido) y las funciones del servidor.
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /checkout
+Disallow: /pago-exitoso
+Disallow: /pago-error
+Disallow: /mi-pedido
+Disallow: /api/
+Allow: /api/catalogo
+
 Sitemap: https://www.divinastore.com.mx/sitemap.xml

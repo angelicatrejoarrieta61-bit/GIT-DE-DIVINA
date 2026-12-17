@@ -238,6 +238,28 @@ export function splitSeller(shop) {
   return { shop: s, seller: null };
 }
 
+/** Liga directa a la tienda a partir de la que da Google (anuncio /aclk?…adurl=, /url?…q=) o de una liga ya directa. */
+export function directProductUrl(raw) {
+  let u;
+  try { u = new URL(String(raw ?? '').trim()); } catch { return null; }
+  for (let i = 0; i < 3 && /(^|\.)google\./.test(u.hostname); i += 1) {
+    const next = u.searchParams.get('adurl') || u.searchParams.get('url') || u.searchParams.get('q');
+    if (!next || !/^https?:\/\//i.test(next)) return null;
+    try { u = new URL(next); } catch { return null; }
+  }
+  if (!/^https?:$/.test(u.protocol) || /(^|\.)(google|doubleclick|googleadservices)\./.test(u.hostname)) return null;
+  if (/(^|\.)amazon\.com\.mx$/.test(u.hostname)) {
+    const asin = (u.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})/i) ?? [])[1];
+    if (!asin) return null;
+    // smid = vendedor elegido: se conserva para revisar el precio de ESE vendedor, no el del que gane la caja de compra
+    const smid = (u.searchParams.get('smid') || u.searchParams.get('m') || '').toUpperCase();
+    return `https://www.amazon.com.mx/dp/${asin.toUpperCase()}${/^[A-Z0-9]{10,16}$/.test(smid) ? `?smid=${smid}` : ''}`;
+  }
+  for (const k of [...u.searchParams.keys()]) if (/^(utm_|gclid|gad_|srsltid|ref|tag)/i.test(k)) u.searchParams.delete(k);
+  u.hash = '';
+  return u.toString();
+}
+
 /**
  * Búsqueda a partir del enlace de una tienda.
  * Amazon: /Cerave-Gel-Limpiador-Espumoso-473/dp/B07C5XD33D → "Cerave Gel Limpiador Espumoso 473" (código B07C5XD33D)

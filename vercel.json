@@ -16,6 +16,9 @@
     },
     "api/stripe.ts": {
       "maxDuration": 30
+    },
+    "api/sitemap.js": {
+      "maxDuration": 15
     }
   },
   "headers": [
@@ -65,10 +68,41 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/privacidad",
+      "destination": "/info/aviso-de-privacidad",
+      "permanent": true
+    },
+    {
+      "source": "/aviso-de-privacidad",
+      "destination": "/info/aviso-de-privacidad",
+      "permanent": true
+    },
+    {
+      "source": "/politica-de-privacidad",
+      "destination": "/info/aviso-de-privacidad",
+      "permanent": true
+    },
+    {
+      "source": "/terminos",
+      "destination": "/info/terminos-y-condiciones",
+      "permanent": true
+    },
+    {
+      "source": "/terminos-y-condiciones",
+      "destination": "/info/terminos-y-condiciones",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
       "destination": "/api/$1"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
     },
     {
       "source": "/checkout",

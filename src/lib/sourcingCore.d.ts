@@ -92,6 +92,8 @@ export function effectivePrice(o: { price_mxn: number | null; old_price_mxn?: nu
   price: number | null; original: number | null; discountPct: number | null;
 };
 export function queryFromUrl(raw: string): { query: string; code: string | null; shop: string } | null;
+/** Liga directa a la tienda (resuelve anuncios de Google; Amazon → /dp/ASIN). null si no se puede. */
+export function directProductUrl(raw: string | null | undefined): string | null;
 export function compactQuery(title: string): string;
 export function parseMxn(raw?: string | null): number | null;
 export function parsePackQty(title: string): number;

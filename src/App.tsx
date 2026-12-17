@@ -21,6 +21,8 @@ import { trackPageView } from './lib/analytics';
 import { capturePromoterReferral } from './lib/promoterTracking';
 import { PromotionProgramPage } from './pages/PromotionProgramPage';
 import { InfoPage } from './pages/InfoPage';
+import { PrivacyPage, PRIVACY_PATH } from './pages/PrivacyPage';
+import { TermsPage, TERMS_PATH } from './pages/TermsPage';
 import { BlogPage }     from './pages/blog/BlogPage';
 import { BlogPostPage } from './pages/blog/BlogPostPage';
 
@@ -118,6 +120,14 @@ export default function App() {
         <Route path="/programa-promocion" element={<PublicLayout><PromotionProgramPage /></PublicLayout>} />
         <Route path="/catalogo"          element={<PublicLayout><CatalogPage /></PublicLayout>} />
         <Route path="/contacto"          element={<PublicLayout><ContactPage /></PublicLayout>} />
+        {/* Aviso de privacidad: ruta fija (gana sobre /info/:slug) + atajos que redirigen a ella */}
+        <Route path={PRIVACY_PATH}       element={<PublicLayout><PrivacyPage /></PublicLayout>} />
+        <Route path="/privacidad"        element={<Navigate to={PRIVACY_PATH} replace />} />
+        <Route path="/aviso-de-privacidad" element={<Navigate to={PRIVACY_PATH} replace />} />
+        {/* Términos y Condiciones: misma idea (ruta fija + atajos) */}
+        <Route path={TERMS_PATH}         element={<PublicLayout><TermsPage /></PublicLayout>} />
+        <Route path="/terminos"          element={<Navigate to={TERMS_PATH} replace />} />
+        <Route path="/terminos-y-condiciones" element={<Navigate to={TERMS_PATH} replace />} />
         <Route path="/info/:slug"        element={<PublicLayout><InfoPage /></PublicLayout>} />
         <Route path="/checkout"          element={<NoIndex><PublicLayout><CheckoutPage /></PublicLayout></NoIndex>} />
         <Route path="/pago-exitoso"      element={<NoIndex><PublicLayout><PaymentSuccessPage /></PublicLayout></NoIndex>} />

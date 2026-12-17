@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { PRIVACY_PATH, TERMS_PATH } from '../lib/legal.js';
 import './LegalModal.css';
 
 interface LegalModalProps {
@@ -46,6 +48,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ isOpen, onClose }) => {
             <h3 style={{ color: 'var(--c-lime)', marginTop: 24, marginBottom: 12 }}>2. TÉRMINOS Y CONDICIONES DE USO</h3>
             <p>Al navegar y comprar en Divina Store, el usuario acepta que es mayor de edad y que la información proporcionada para transacciones es verídica. Nos reservamos el derecho de cancelar pedidos sospechosos de fraude o que infrinjan nuestras políticas de seguridad.</p>
             <p>Los precios mostrados están en Pesos Mexicanos (MXN) e incluyen IVA, a menos que se indique lo contrario. Las promociones tienen vigencia limitada y no son acumulables a menos que se especifique.</p>
+            <p><Link to={TERMS_PATH} onClick={onClose} style={{ color: 'var(--c-lime)', textDecoration: 'underline', textUnderlineOffset: 3, fontWeight: 600 }}>Leer los Términos y Condiciones completos →</Link></p>
             
             <h3 style={{ color: 'var(--c-lime)', marginTop: 24, marginBottom: 12 }}>3. AVISO DE PRIVACIDAD INTEGRAL</h3>
             <p>Divina Store® cumple con la Ley Federal de Protección de Datos Personales en Posesión de los Particulares. Tus datos (nombre, correo, dirección, teléfono) son utilizados exclusivamente para:</p>
@@ -55,12 +58,13 @@ export const LegalModal: React.FC<LegalModalProps> = ({ isOpen, onClose }) => {
               <li>Enviar boletines informativos (solo si te has suscrito).</li>
               <li>Prevenir actividades fraudulentas.</li>
             </ul>
-            <p>No almacenamos datos sensibles de tarjetas bancarias; todos los pagos son procesados a través de pasarelas seguras y certificadas (como Clip®).</p>
+            <p>No almacenamos datos de tarjetas bancarias; todos los pagos se procesan a través de Stripe, pasarela segura y certificada.</p>
+            <p><Link to={PRIVACY_PATH} onClick={onClose} style={{ color: 'var(--c-lime)', textDecoration: 'underline', textUnderlineOffset: 3, fontWeight: 600 }}>Leer el Aviso de Privacidad completo →</Link></p>
 
             <h3 style={{ color: 'var(--c-lime)', marginTop: 24, marginBottom: 12 }}>4. POLÍTICAS DE ENVÍO Y DEVOLUCIÓN</h3>
             <p><strong>Envíos:</strong> Procesamos pedidos en 24-48 horas hábiles. El tiempo de entrega varía según la zona geográfica (generalmente de 3 a 5 días hábiles).</p>
             <p><strong>Devoluciones:</strong> Por razones de higiene y salubridad, no se aceptan devoluciones de productos cosméticos o de cuidado personal una vez que el sello de seguridad ha sido roto o el empaque abierto.</p>
-            <p>En caso de recibir un producto dañado o incorrecto, el cliente tiene <strong>7 días naturales</strong> para reportarlo a hola@divinastore.com.mx adjuntando fotografías del estado del paquete.</p>
+            <p>En caso de recibir un producto dañado o incorrecto, el cliente tiene <strong>7 días naturales</strong> para reportarlo a info@divinastore.com.mx adjuntando fotografías del estado del paquete.</p>
           </div>
         </div>
         

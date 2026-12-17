@@ -7,8 +7,10 @@
 import {
   normalizeKey, parsePrice, parseMxn, parsePackQty, splitSeller, buildSpec, evaluateAll, compactQuery,
   floorPrice, targetPrice, computeMargin, round2, DEFAULT_MARGIN, DEFAULT_RULES, effectivePrice,
-  bandPrice, findTrackedOffer, shopKey, isForeignPrice,
+  bandPrice, findTrackedOffer, shopKey, isForeignPrice, directProductUrl,
 } from './sourcingCore.js';
+
+export { directProductUrl };
 
 const BRIGHTDATA_TIMEOUT_MS = 55_000;
 const MAX_THUMB_CHARS = 24_000;
@@ -341,6 +343,114 @@ export function productQuery(p) {
   return brand && !normalizeKey(name).includes(normalizeKey(brand)) ? `${brand} ${name}` : name;
 }
 
+// ─── Página directa del proveedor (17-dic-2026) ──────────────
+// Si la oferta elegida tiene su página guardada (product_sources.page_url), la revisión abre ESA página
+// con Bright Data Web Unlocker y lee el precio y la existencia de ahí, sin pasar por Google.
+// Requiere una zona Web Unlocker: variable BRIGHTDATA_UNLOCKER_ZONE (misma BRIGHTDATA_API_KEY).
+// Sin la variable, o si la página no se pudo leer, se usa la búsqueda en Google como antes.
+const UNLOCKER_TIMEOUT_MS = 40_000;
+
+const priceNum = (v) => {
+  if (v === null || v === undefined) return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/[^0-9.,]/g, '').replace(/,(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? round2(n) : null;
+};
+
+/** Lee precio y existencia de la página de un producto (Amazon, Mercado Libre y tiendas con datos estructurados). */
+export function parseProductPage(html, url = '') {
+  const text = String(html ?? '');
+  if (!text) return null;
+  let price = null;
+  let available = null;
+  let title = null;
+
+  if (/amazon\./i.test(url)) {
+    const core = text.search(/id="(corePriceDisplay_desktop_feature_div|corePrice_feature_div|corePrice_desktop|apex_desktop)"/);
+    if (core >= 0) {
+      const m = text.slice(core, core + 6000).match(/class="a-offscreen">\s*\$?\s*([\d.,]+)\s*</);
+      if (m) price = priceNum(m[1]);
+    }
+    if (price === null) {
+      const m = text.match(/"priceAmount"\s*:\s*([\d.]+)/);
+      if (m) price = priceNum(m[1]);
+    }
+    const av = (text.match(/id="availability"[\s\S]{0,600}?<span[^>]*>([\s\S]*?)<\/span>/) ?? [])[1];
+    const avTxt = (av ?? '').replace(/<[^>]+>/g, ' ').toLowerCase();
+    if (/no disponible|agotado|currently unavailable|no está disponible/.test(avTxt)) available = false;
+    else if (/id="add-to-cart-button"|id="buy-now-button"/.test(text)) available = true;
+    title = ((text.match(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/) ?? [])[1] ?? '').replace(/\s+/g, ' ').trim() || null;
+  }
+
+  // Datos estructurados (Mercado Libre, Liverpool, Walmart, farmacias…)
+  if (price === null) {
+    for (const m of text.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+      let data;
+      try { data = JSON.parse(m[1].trim()); } catch { continue; }
+      const nodes = [].concat(data?.['@graph'] ?? data);
+      for (const n of nodes) {
+        const types = [].concat(n?.['@type'] ?? []);
+        if (!types.includes('Product')) continue;
+        const offer = [].concat(n.offers ?? [])[0];
+        const p = priceNum(offer?.price ?? offer?.lowPrice);
+        if (p !== null) {
+          price = p;
+          title = title ?? (n.name ? String(n.name) : null);
+          const av2 = String(offer?.availability ?? '');
+          if (av2) available = /InStock|LimitedAvailability|PreOrder|OnlineOnly/i.test(av2);
+          break;
+        }
+      }
+      if (price !== null) break;
+    }
+  }
+  if (price === null) {
+    const m = text.match(/(?:property|itemprop|name)="(?:product:price:amount|og:price:amount|price)"[^>]*content="([\d.,]+)"/i)
+      ?? text.match(/content="([\d.,]+)"[^>]*(?:property|itemprop)="(?:product:price:amount|og:price:amount|price)"/i);
+    if (m) price = priceNum(m[1]);
+  }
+  if (price === null && available === null) return null;
+  return { price, available, title };
+}
+
+/** Abre la página con Bright Data Web Unlocker. null si no hay zona configurada o la página no respondió. */
+async function fetchProductPage(url) {
+  const apiKey = process.env.BRIGHTDATA_API_KEY;
+  const zone = process.env.BRIGHTDATA_UNLOCKER_ZONE;
+  if (!apiKey || !zone || !url) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), UNLOCKER_TIMEOUT_MS);
+  try {
+    const r = await fetch('https://api.brightdata.com/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ zone, url, format: 'raw', country: 'mx' }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return null;
+    return await r.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Revisa la página guardada: { price, available, title } o null si no se pudo leer. */
+export async function checkProductPage(url) {
+  const html = await fetchProductPage(url);
+  return html ? parseProductPage(html, url) : null;
+}
+
+/** product_sources principal; tolera que aún no exista la columna page_url (migración pendiente). */
+async function primarySource(db, productId) {
+  const run = (cols) => db.from('product_sources').select(cols)
+    .eq('product_id', productId).eq('is_primary', true).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const withPage = await run(`${SOURCE_COLS}, page_url`);
+  if (!withPage.error) return withPage.data ?? null;
+  const plain = await run(SOURCE_COLS);
+  return plain.data ?? null;
+}
+
 // ─── Revisión de un producto ──────────────────────────────────
 const SOURCE_COLS = 'id, product_id, merchant_id, offer_id, shop, offer_title, link, unit_cost_mxn, shipping_mxn, is_primary';
 
@@ -353,22 +463,58 @@ export function checkQueries(product, source) {
   return list.filter((q) => (seen.has(normalizeKey(q)) ? false : (seen.add(normalizeKey(q)), true))).slice(0, 2);
 }
 
-/** Otra tienda con el mismo producto exacto: autorizada o marcada confiable, la más barata. */
-function substituteOf(offers, merchants) {
-  return offers
-    .filter((o) => o.match === 'exacta' && o.unit_price_mxn !== null && !o.installment && !o.own)
-    .filter((o) => {
-      const m = o.merchant_id ? merchants[o.merchant_id] : null;
-      return m && m.trust !== 'descartado' && (m.authorized || m.trust === 'confiable');
-    })
-    .sort((x, y) => (x.unit_price_mxn + x.shipping) - (y.unit_price_mxn + y.shipping))[0] ?? null;
+/**
+ * Oferta de reemplazo cuando ya no aparece la que se vigilaba (regla del 17-dic-2026: no retirar, reajustar).
+ * Solo el mismo producto (exacta o probable: nunca otra marca, usado, réplica, mensualidades ni precio sospechoso).
+ * Orden de preferencia:
+ *   1. mismo proveedor (p. ej. Amazon) · exacta      2. mismo proveedor · probable
+ *   3. tienda autorizada o confiable · exacta         4. tienda autorizada o confiable · probable
+ *   5. cualquier tienda no descartada · exacta        6. cualquier tienda no descartada · probable
+ * Dentro de cada nivel gana el costo (precio + envío) MÁS CERCANO al costo anterior; sin costo anterior, el más barato.
+ * El precio de venta lo ajusta bandPrice para conservar la ganancia (aunque suba).
+ */
+function substituteOf(offers, merchants, source = null, prevCost = null) {
+  const prevKey = source?.shop ? shopKey(source.shop) : null;
+  const ref = Number(prevCost) > 0 ? Number(prevCost) : null;
+  const tierOf = (o) => {
+    const m = o.merchant_id ? merchants[o.merchant_id] : null;
+    if (m?.trust === 'descartado') return null;
+    const exact = o.match === 'exacta';
+    if (prevKey && shopKey(o.shop) === prevKey) return exact ? 1 : 2;
+    if (m && (m.authorized || m.trust === 'confiable')) return exact ? 3 : 4;
+    return exact ? 5 : 6;
+  };
+  const ranked = offers
+    .filter((o) => (o.match === 'exacta' || o.match === 'probable') && o.unit_price_mxn !== null && o.unit_price_mxn > 0)
+    .filter((o) => !o.installment && !o.own && o.priceFlag !== 'sospechoso')
+    .map((o) => ({ o, tier: tierOf(o), cost: o.unit_price_mxn + (Number(o.shipping) || 0) }))
+    .filter((x) => x.tier !== null)
+    .sort((a, b) => a.tier - b.tier || (ref ? Math.abs(a.cost - ref) - Math.abs(b.cost - ref) : 0) || a.cost - b.cost);
+  return ranked[0] ? { ...ranked[0].o, substituteTier: ranked[0].tier } : null;
+}
+
+const SUBSTITUTE_LABEL = {
+  1: 'misma tienda', 2: 'misma tienda · probable', 3: 'tienda autorizada', 4: 'tienda autorizada · probable',
+  5: 'otra tienda', 6: 'otra tienda · probable',
+};
+
+/** Búsqueda amplia de respaldo: marca + primeras palabras del nombre (sin tamaños ni relleno). */
+function broadQuery(product) {
+  const words = String(product.name ?? '').replace(/[(),|/+-]/g, ' ').split(/\s+/).filter((w) => w && !/\d/.test(w) && !/^(ml|g|gr|kg|oz|l|pz|pzs|pieza|piezas|original)$/i.test(w)).slice(0, 5);
+  const brand = String(product.brand ?? '').trim();
+  const q = [brand && !normalizeKey(words.join(' ')).includes(normalizeKey(brand)) ? brand : '', ...words].join(' ').trim();
+  return q.length >= 3 ? q : null;
 }
 
 /**
  * Revisa un producto vigilado:
  *  1) vuelve a hacer la búsqueda con la que lo agregaste y localiza LA MISMA oferta (misma tienda y producto);
- *  2) si ya no aparece, toma la tienda autorizada más barata con el mismo producto exacto (cambia de proveedor);
- *  3) si no hay ninguna, lo retira de la venta (in_stock = false, auto_hidden = true) hasta que vuelva a aparecer.
+ *  2) si ya no aparece, toma la oferta MÁS CERCANA en costo del mismo producto: primero en la misma tienda,
+ *     luego en otra (substituteOf) y ajusta el precio para conservar la ganancia, aunque suba;
+ *     si con las búsquedas guardadas no hay ninguna, hace una búsqueda amplia (marca + nombre);
+ *  3) solo si DOS revisiones seguidas no encuentran el producto en ninguna tienda, lo retira de la venta
+ *     (in_stock = false, auto_hidden = true) y vuelve solo en cuanto aparece una oferta.
+ *  Si Google no responde, nunca se retira: se reintenta en ~45 min.
  * Precio: sigue al costo con ganancia entre la mínima y la máxima (bandPrice). Con "Automatizar" apagado
  * solo registra el costo: no cambia precio ni lo oculta.
  */
@@ -376,8 +522,12 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   const now = new Date().toISOString();
   const current = Number(product.price) || 0;
   const auto = product.auto_price !== false;
-  const { data: source } = await db.from('product_sources').select(SOURCE_COLS)
-    .eq('product_id', product.id).eq('is_primary', true).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const source = await primarySource(db, product.id);
+
+  // 0) Página guardada del proveedor: se lee directo (precio de hoy y existencia). Si está disponible, no se va a Google.
+  const pageUrl = source?.page_url || (source?.link ? directProductUrl(source.link) : null);
+  let page = null;
+  if (pageUrl) page = await checkProductPage(pageUrl);
 
   const queries = checkQueries(product, source);
   // Producto contra el que se buscan sustitutos: la búsqueda con la que lo encontraste (p. ej. "… Espumoso 473")
@@ -388,7 +538,15 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   let market = null; // mediana de lo que cobran las otras tiendas por el mismo producto (≥ 2 tiendas)
   const pool = [];
   const merchants = {};
-  for (const q of queries) {
+  if (page && page.price !== null && page.available !== false) {
+    tracked = {
+      id: null, merchant_id: source.merchant_id ?? null, shop: source.shop, title: page.title || source.offer_title,
+      link: pageUrl, unit_price_mxn: page.price, shipping: Number(source.shipping_mxn) || 0, discountPct: null, match: 'exacta',
+      fromPage: true,
+    };
+    total = 1;
+  }
+  for (const q of tracked ? [] : queries) {
     let r;
     try {
       r = await searchOffers(db, q, { productId: product.id, cacheMinutes });
@@ -405,9 +563,30 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
     if (tracked) break;
   }
 
+  const prevCost = source ? round2(Number(source.unit_cost_mxn || 0) + Number(source.shipping_mxn || 0)) : null;
+
+  // Sin la oferta vigilada ni reemplazo: una búsqueda amplia más (marca + nombre) antes de rendirse
+  if (!tracked && !substituteOf(pool, merchants, source, prevCost)) {
+    const used = new Set(queries.map((q) => normalizeKey(q)));
+    const extra = [productQuery(product), broadQuery(product)].find((q) => q && !used.has(normalizeKey(q)));
+    if (extra) {
+      try {
+        const r = await searchOffers(db, extra, { productId: product.id, cacheMinutes });
+        Object.assign(merchants, r.merchants);
+        const ev = evaluateAll(r.offers, spec, current || null, cfg.margin, r.merchants, cfg.rules.maxDeliveryDays);
+        total += ev.offers.length;
+        pool.push(...ev.offers);
+        if (ev.marketRef && !market) market = ev.marketRef;
+        tracked = findTrackedOffer(ev.offers, source, product.search_query || null);
+      } catch (e) {
+        lastError = String(e?.message || e);
+      }
+    }
+  }
+
   const logCheck = (row) => db.from('product_price_checks').insert({ product_id: product.id, price_before: current, ...row });
 
-  // Google no respondió: no se toca nada, se reintenta en la próxima vuelta
+  // Google no respondió: nunca se retira ni se cambia el precio; se reintenta en ~45 min (dueProducts)
   if (!total) {
     const note = lastError ? `No se pudo consultar: ${lastError}` : 'Google no devolvió ofertas';
     const status = lastError ? 'error' : 'sin_datos';
@@ -416,16 +595,19 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
     return { productId: product.id, status, note };
   }
 
-  const pick = tracked ?? substituteOf(pool, merchants);
+  const pick = tracked ?? substituteOf(pool, merchants, source, prevCost);
   const exactCount = pool.filter((o) => o.match === 'exacta').length;
 
-  // Sin la oferta ni sustituto: se retira de la venta
+  // Ninguna tienda tiene el mismo producto. 1ª vez: sigue en venta y se reintenta en ~45 min.
+  // 2ª vez seguida: se retira de la venta hasta que aparezca una oferta.
   if (!pick) {
     const note = source
-      ? `Ya no aparece la oferta de ${source.shop} ni otra tienda autorizada con el mismo producto`
-      : 'Ninguna tienda autorizada tiene el mismo producto';
-    const patch = { sourcing_status: 'sin_proveedor', sourcing_note: auto ? `${note} · retirado de la venta` : note, sourcing_checked_at: now };
-    if (auto && product.in_stock) Object.assign(patch, { in_stock: false, auto_hidden: true });
+      ? `Ninguna tienda tiene el mismo producto (antes ${source.shop})`
+      : 'Ninguna tienda tiene el mismo producto';
+    const retire = auto && product.in_stock && product.sourcing_status === 'sin_proveedor';
+    const suffix = !auto ? '' : retire ? ' · retirado de la venta' : product.in_stock ? ' · sigue en venta, se reintenta' : ' · fuera de venta';
+    const patch = { sourcing_status: 'sin_proveedor', sourcing_note: `${note}${suffix}`.slice(0, 300), sourcing_checked_at: now };
+    if (retire) Object.assign(patch, { in_stock: false, auto_hidden: true });
     await db.from('products').update(patch).eq('id', product.id);
     if (source) await db.from('product_sources').update({ available: false, last_checked_at: now }).eq('id', source.id);
     await logCheck({ status: 'sin_proveedor', offers_total: total, offers_exact: exactCount, price_after: current, note: note.slice(0, 300) });
@@ -433,16 +615,18 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   }
 
   const cost = round2(pick.unit_price_mxn + pick.shipping);
-  const prevCost = source ? round2(Number(source.unit_cost_mxn || 0) + Number(source.shipping_mxn || 0)) : null;
   const band = bandPrice({ cost, prevCost, current, settings: cfg.margin, rules: cfg.rules, market });
   const apply = auto && Math.abs(band.target - current) >= 1;
   const finalPrice = apply ? band.target : current;
   const m = computeMargin(finalPrice, pick.unit_price_mxn, cfg.margin, pick.shipping);
   const switched = !tracked && (!source || shopKey(source.shop) !== shopKey(pick.shop));
-  const offerTxt = `${pick.shop} a ${pick.unit_price_mxn}${pick.discountPct ? ` (−${pick.discountPct}%)` : ''}`;
+  const offerTxt = `${pick.shop} a ${pick.unit_price_mxn}${pick.discountPct ? ` (−${pick.discountPct}%)` : ''}${pick.fromPage ? ' (revisado en su página)' : ''}`;
   const notes = [
-    switched ? `Cambió de proveedor: ${source?.shop ?? 'sin proveedor'} → ${offerTxt}` : offerTxt,
+    !tracked && pick.substituteTier
+      ? `${switched ? `Cambió de proveedor: ${source?.shop ?? 'sin proveedor'} →` : 'Otra oferta,'} ${offerTxt} (${SUBSTITUTE_LABEL[pick.substituteTier]})`
+      : offerTxt,
     band.note,
+    page && page.available === false ? `Su página dice no disponible` : null,
     !auto ? 'Automatizar apagado: precio sin cambio' : null,
   ].filter(Boolean);
 
@@ -470,8 +654,19 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
     unit_cost_mxn: pick.unit_price_mxn, shipping_mxn: pick.shipping, sale_price_mxn: finalPrice,
     margin_mxn: m.margin ?? 0, match_level: tracked ? 'exacta' : pick.match, last_checked_at: now, available: true,
   };
+  let sourceId = source?.id ?? null;
   if (source) await db.from('product_sources').update(sourceRow).eq('id', source.id);
-  else await db.from('product_sources').insert({ ...sourceRow, product_id: product.id, is_primary: true });
+  else {
+    const { data: ins } = await db.from('product_sources').insert({ ...sourceRow, product_id: product.id, is_primary: true }).select('id').maybeSingle();
+    sourceId = ins?.id ?? null;
+  }
+  // Página directa para la próxima revisión: la leída, la que se resuelve de la liga de Google o la anterior si es la misma tienda.
+  const nextPage = pick.fromPage ? pageUrl
+    : directProductUrl(pick.link) || (!switched && tracked ? source?.page_url ?? null : null);
+  if (sourceId && (nextPage ?? null) !== (source?.page_url ?? null)) {
+    // Aparte: si la migración de page_url no se ha corrido, este update falla sin afectar la revisión
+    await db.from('product_sources').update({ page_url: nextPage }).eq('id', sourceId).then(() => undefined, () => undefined);
+  }
 
   await logCheck({
     status: 'ok', offers_total: total, offers_exact: exactCount,
@@ -482,12 +677,16 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   return { productId: product.id, status: 'ok', price: finalPrice, changed: apply, shop: pick.shop, cost, switched, margin: m.margin, marginPct: m.marginPct };
 }
 
-/** Productos vigilados con Automatizar encendido cuya última revisión ya venció. */
+const RETRY_MINUTES = 45;
+
+/** Productos vigilados con Automatizar encendido cuya última revisión ya venció (o que fallaron hace ≥ 45 min). */
 export async function dueProducts(db, cfg, limit) {
   const { data: src } = await db.from('product_sources').select('product_id').eq('is_primary', true);
   const ids = [...new Set((src ?? []).map((r) => r.product_id))];
   if (!ids.length) return [];
   const before = new Date(Date.now() - cfg.rules.checkHours * 3600_000).toISOString();
+  // Lo que falló (Google no respondió, sin ofertas o sin proveedor) se reintenta a los 45 min, no a las N horas
+  const retryBefore = new Date(Date.now() - RETRY_MINUTES * 60_000).toISOString();
   const { data, error } = await db
     .from('products')
     .select('*')
@@ -495,7 +694,7 @@ export async function dueProducts(db, cfg, limit) {
     .eq('fulfillment', 'bajo_pedido')
     .eq('auto_price', true)
     .or(`in_stock.eq.true,auto_hidden.eq.true`)
-    .or(`sourcing_checked_at.is.null,sourcing_checked_at.lt.${before}`)
+    .or(`sourcing_checked_at.is.null,sourcing_checked_at.lt.${before},and(sourcing_status.in.(error,sin_datos,sin_proveedor),sourcing_checked_at.lt.${retryBefore})`)
     .order('sourcing_checked_at', { ascending: true, nullsFirst: true })
     .limit(limit);
   if (error) throw error;

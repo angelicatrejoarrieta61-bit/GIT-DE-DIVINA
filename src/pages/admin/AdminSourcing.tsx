@@ -9,7 +9,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { supabase, uploadProductImage } from '../../lib/supabase';
 import { BarcodeScanner } from '../../components/BarcodeScanner';
 import {
-  buildSpec, computeMargin, evaluateOffers, evaluateAll, bandPrice, DEFAULT_RULES, isBarcode, queryFromUrl, compactQuery, money, slugify, timeAgo, detectBrand, round2, norm, verifyUrl, domainOf,
+  buildSpec, computeMargin, evaluateOffers, evaluateAll, bandPrice, DEFAULT_RULES, isBarcode, queryFromUrl, directProductUrl, shopKey, compactQuery, money, slugify, timeAgo, detectBrand, round2, norm, verifyUrl, domainOf,
   DEFAULT_MARGIN, MATCH_RANK,
   type EvaluatedOffer, type MarginSettings, type MatchLevel, type PriceRules, type SourcingMerchant, type SourcingOffer, type Trust,
 } from '../../lib/sourcing';
@@ -76,6 +76,13 @@ export function AdminSourcing() {
   const [addPhotos, setAddPhotos] = useState<boolean[]>([true, true]);
   const [savingField, setSavingField] = useState<'price' | 'ean' | null>(null);
   const [query, setQuery] = useState(params.get('q') ?? '');
+  // Liga pegada en el buscador: se guarda como página del proveedor (revisión directa) si eliges una oferta de esa tienda
+  const [pastedUrl, setPastedUrl] = useState<{ url: string; shop: string } | null>(null);
+  const pageFor = (o: { shop: string; link: string | null } | null): string | null => {
+    if (!o) return null;
+    if (pastedUrl && shopKey(o.shop) === shopKey(pastedUrl.shop)) return directProductUrl(pastedUrl.url) ?? pastedUrl.url;
+    return directProductUrl(o.link);
+  };
   const [salePrice, setSalePrice] = useState('');
   const [offers, setOffers] = useState<SourcingOffer[]>([]);
   const [merchants, setMerchants] = useState<Record<string, SourcingMerchant>>({});
@@ -234,10 +241,12 @@ export function AdminSourcing() {
     if (/^https?:\/\//i.test(q)) {
       const fromUrl = queryFromUrl(q);
       if (!fromUrl) { setError('No reconocí el producto en ese enlace. Escribe el nombre.'); return; }
+      setPastedUrl({ url: q, shop: fromUrl.shop });
       q = fromUrl.query;
       setQuery(q);
       notify({ kind: 'ok', text: `Buscando el producto del enlace de ${fromUrl.shop}${fromUrl.code ? ` (${fromUrl.code})` : ''}` });
     }
+    else setPastedUrl(null);
     if (isBarcode(q) && !linked) {
       const p = catalog.find((x) => x.ean === q.replace(/\s/g, ''));
       if (p) linkProduct(p);
@@ -395,11 +404,13 @@ export function AdminSourcing() {
         await supabase.from('products').update({ search_query: (meta?.query && !isBarcode(meta.query) ? meta.query : compactQuery(best.title)) })
           .eq('id', product.id).then(() => undefined, () => undefined);
         const m = computeMargin(price, best.unit_price_mxn, settings, best.shipping);
-        await supabase.from('product_sources').insert({
+        const { data: srcRow } = await supabase.from('product_sources').insert({
           product_id: product.id, merchant_id: best.merchant_id, offer_id: best.id, shop: best.shop, offer_title: best.title,
           link: best.link, unit_cost_mxn: best.unit_price_mxn, shipping_mxn: best.shipping, sale_price_mxn: price,
           margin_mxn: m.margin ?? 0, match_level: best.match, is_primary: true,
-        });
+        }).select('id').single();
+        const bestPage = pageFor(best);
+        if (srcRow?.id && bestPage) await supabase.from('product_sources').update({ page_url: bestPage }).eq('id', srcRow.id).then(() => undefined, () => undefined);
       }
       setCatalog((c) => [...c, product]);
       linkProduct(product);
@@ -795,6 +806,7 @@ export function AdminSourcing() {
           linked={linked}
           spec={query}
           searchQuery={meta?.query ?? query}
+          pageUrl={pageFor(stockOffer)}
           salePrice={typedSale}
           market={suggested?.market ?? null}
           rules={rules}
@@ -924,8 +936,9 @@ function ResultsSkeleton() {
 }
 
 // ─── Modal: subir a mi stock ─────────────────────────────────
-function StockModal({ offer, linked, spec, searchQuery, salePrice, market, rules, barcode, collections, settings, onClose, onSaved }: {
+function StockModal({ offer, linked, spec, searchQuery, pageUrl, salePrice, market, rules, barcode, collections, settings, onClose, onSaved }: {
   offer: EvaluatedOffer;
+  pageUrl: string | null;
   linked: CatalogProduct | null;
   spec: string;
   searchQuery: string;
@@ -1024,7 +1037,7 @@ function StockModal({ offer, linked, spec, searchQuery, salePrice, market, rules
       }
 
       await supabase.from('product_sources').update({ is_primary: false }).eq('product_id', product.id);
-      const { error: srcErr } = await supabase.from('product_sources').insert({
+      const { data: srcRow, error: srcErr } = await supabase.from('product_sources').insert({
         product_id: product.id,
         merchant_id: offer.merchant_id,
         offer_id: offer.id,
@@ -1037,8 +1050,10 @@ function StockModal({ offer, linked, spec, searchQuery, salePrice, market, rules
         margin_mxn: m.margin ?? 0,
         match_level: offer.match,
         is_primary: true,
-      });
+      }).select('id').single();
       if (srcErr) throw srcErr;
+      // Página directa del proveedor para la revisión automática (aparte: no frena el alta si falta la migración)
+      if (srcRow?.id && pageUrl) await supabase.from('product_sources').update({ page_url: pageUrl }).eq('id', srcRow.id).then(() => undefined, () => undefined);
 
       onSaved(product, created);
     } catch (e2) {

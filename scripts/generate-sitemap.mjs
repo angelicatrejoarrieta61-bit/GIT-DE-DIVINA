@@ -1,6 +1,11 @@
+/**
+ * generate-sitemap.mjs — corre antes de `vite build`.
+ * Lee Supabase y deja en scripts/.seo-data.json los datos que usa prerender-seo.mjs.
+ * (Desde dic-2026 el sitemap es dinámico: /api/sitemap. Este script conserva su nombre para no tocar package.json.)
+ */
 import 'dotenv/config';
-import { writeFile } from 'node:fs/promises';
-import { collectionPath, absoluteImage, cleanName, socialProfiles } from '../src/lib/seoRules.js';
+import { rm, writeFile } from 'node:fs/promises';
+import { socialProfiles } from '../src/lib/seoRules.js';
 
 const SITE_URL = 'https://www.divinastore.com.mx';
 const rawSupabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -8,7 +13,7 @@ const supabaseUrl = rawSupabaseUrl?.trim().replace(/\/rest\/v1\/?$/, '').replace
 const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!supabaseUrl || !supabaseKey) {
-  throw new Error('No se puede generar sitemap.xml: faltan las variables de Supabase.');
+  throw new Error('No se pueden leer los datos SEO: faltan las variables de Supabase.');
 }
 
 async function fetchRows(table, select, filter = '') {
@@ -47,45 +52,10 @@ try {
   console.warn('Páginas de información omitidas del sitemap:', err?.message ?? err);
 }
 
-const urls = [
-  ['/', 'daily', '1.0'],
-  ['/catalogo', 'daily', '0.9'],
-  ['/quienes-somos', 'monthly', '0.6'],
-  ['/programa-promocion', 'monthly', '0.7'],
-  ['/contacto', 'monthly', '0.5'],
-  ['/blog', 'weekly', '0.7'],
-  // Una sola URL por colección: la del menú (/coleccion/cremas-faciales), nunca el slug interno.
-  ...collections.map(c => [collectionPath(c), 'weekly', '0.8']),
-  ...products.map(p => [`/producto/${encodeURIComponent(p.slug)}`, 'weekly', '0.8', p]),
-  ...posts.map(({ slug }) => [`/blog/${encodeURIComponent(slug)}`, 'monthly', '0.6']),
-  ...pages.map(({ slug }) => [`/info/${encodeURIComponent(slug)}`, 'monthly', '0.4']),
-];
+// El sitemap ya no se genera aquí: /sitemap.xml lo sirve /api/sitemap EN VIVO (src/lib/sitemapCore.js).
+// Se borra el sitemap.xml estático de public/ para que no se publique y tape al de la función
+// (en Vercel un archivo estático gana sobre los rewrites).
+await rm(new URL('../public/sitemap.xml', import.meta.url), { force: true });
 
-const uniqueUrls = [...new Map(urls.map(entry => [entry[0], entry])).values()];
-const lastmod = new Date().toISOString().slice(0, 10);
-const xmlEscape = value => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
-// Fotos de cada producto en el sitemap: ayudan a aparecer en Google Imágenes.
-const imageTags = p => {
-  if (!p) return '';
-  const list = [...new Set([p.image_url, ...(Array.isArray(p.images) ? p.images : [])].filter(Boolean))].slice(0, 5);
-  return list.map(img => `
-    <image:image>
-      <image:loc>${xmlEscape(absoluteImage(img, supabaseUrl))}</image:loc>
-      <image:title>${xmlEscape(cleanName(p.name))}</image:title>
-    </image:image>`).join('');
-};
-const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
-${uniqueUrls.map(([path, changefreq, priority, product]) => `  <url>
-    <loc>${xmlEscape(SITE_URL + path)}</loc>
-    <lastmod>${lastmod}</lastmod>
-    <changefreq>${changefreq}</changefreq>
-    <priority>${priority}</priority>${imageTags(product)}
-  </url>`).join('\n')}
-</urlset>
-`;
-
-await writeFile(new URL('../public/sitemap.xml', import.meta.url), xml, 'utf8');
 await writeFile(new URL('./.seo-data.json', import.meta.url), JSON.stringify({ supabaseUrl, collections, products, posts, pages, storeConfig }), 'utf8');
-console.log(`sitemap.xml generado con ${uniqueUrls.length} URLs de ${SITE_URL} (redes para sameAs: ${socialProfiles(storeConfig).length})`);
+console.log(`Datos SEO listos para el prerender: ${products.length} productos, ${collections.length} colecciones, ${posts.length} artículos, ${pages.length} páginas (redes para sameAs: ${socialProfiles(storeConfig).length}). Sitemap: en vivo en ${SITE_URL}/sitemap.xml`);

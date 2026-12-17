@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   loadSettings, dueProducts, checkProduct, verifyOrder, evaluateOpportunity, discoverFromSeeds,
 } from '../src/lib/sourcingServer.js';
+import { seoRefresh } from './_lib/seo.js';
 
 /**
  * /api/sourcing-auto — Abastecimiento automático.
@@ -11,6 +12,8 @@ import {
  *  - tick           Revisa los productos bajo pedido cuya última revisión tiene más de N horas (pocos por llamada)
  *                   y, de paso, si llegaron los correos de confirmación de pedidos (send-email → order-mail-check).
  *                   y confirma con Clip los cobros pendientes de autorización del banco (charge-clip → sweep).
+ *                   y mantiene el SEO al día: fecha real de cambio por URL, reconstrucción del HTML prerenderizado
+ *                   (Deploy Hook) e IndexNow (api/_lib/seo.js → seoRefresh).
  *                   Lo llama Supabase (pg_cron) cada 10 min con el header x-cron-token.
  *  - opportunities  Ideas nuevas desde tus búsquedas semilla + evaluación de oportunidades. pg_cron, 1 vez al día.
  *  - check          Revisar un producto ahora (admin).            Body: { productId }
@@ -120,8 +123,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // ── Revisión programada ───────────────────────────────────────
     if (job === 'tick') {
       // De paso (cada 10 min): ¿llegaron los correos de confirmación? Reenvía los que fallaron.
-      const [mail, clip] = caller === 'cron' ? await Promise.all([checkOrderMails(req), sweepClipPending(req)]) : [null, null];
-      if (!cfg.enabled) return res.status(200).json({ ok: true, skipped: 'Automatización apagada', mail, clip });
+      const [mail, clip, seo] = caller === 'cron'
+        ? await Promise.all([checkOrderMails(req), sweepClipPending(req), seoRefresh()])
+        : [null, null, null];
+      if (!cfg.enabled) return res.status(200).json({ ok: true, skipped: 'Automatización apagada', mail, clip, seo });
       const due = await dueProducts(db, cfg, PRODUCTS_PER_TICK);
       const results = [];
       for (const p of due) {
@@ -133,7 +138,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           results.push({ productId: p.id, status: 'error', note: (e as Error).message });
         }
       }
-      return res.status(200).json({ ok: true, checked: results.length, results, mail, clip });
+      return res.status(200).json({ ok: true, checked: results.length, results, mail, clip, seo });
     }
 
     // ── Oportunidades (diario) ────────────────────────────────────

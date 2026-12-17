@@ -28,6 +28,7 @@ interface WatchedProduct {
 interface PrimarySource {
   id: string; product_id: string; shop: string; offer_title: string | null; link: string | null;
   unit_cost_mxn: number; shipping_mxn: number; last_checked_at: string | null; available: boolean | null;
+  page_url?: string | null;
 }
 interface PriceCheck {
   id: string; checked_at: string; status: string; best_shop: string | null; best_unit_cost: number | null; market_low: number | null; market_ref?: number | null;
@@ -141,7 +142,7 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
       supabase.from('products')
         .select('id,name,slug,brand,price,cost_price,in_stock,fulfillment,auto_price,auto_hidden,sourcing_status,sourcing_note,sourcing_checked_at,search_query')
         .eq('fulfillment', 'bajo_pedido').order('name').limit(1000),
-      supabase.from('product_sources').select('id,product_id,shop,offer_title,link,unit_cost_mxn,shipping_mxn,last_checked_at,available').eq('is_primary', true),
+      supabase.from('product_sources').select('*').eq('is_primary', true),
       supabase.from('product_price_changes').select('id', { count: 'exact', head: true }).gte('changed_at', new Date(Date.now() - 86400_000).toISOString()),
     ]);
     if (prods.error) { onSchemaError(isMissingSchema(prods.error.message) ? prods.error.message : ''); if (!isMissingSchema(prods.error.message)) notify({ kind: 'error', text: prods.error.message }); }
@@ -291,7 +292,7 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
                 const src = sources[p.id];
                 const m = computeMargin(Number(p.price), Number(src.unit_cost_mxn), cfg.margin, Number(src.shipping_mxn) || 0);
                 const st = statusOf(p);
-                const meta = STATUS_META[st];
+                const meta = st === 'sin_proveedor' && p.in_stock ? { label: 'Sin oferta · se reintenta', tone: 't-warn' } : STATUS_META[st];
                 const isOpen = open === p.id;
                 const pct = m.marginPct;
                 const tone = m.margin === null ? '' : m.margin < 0 || (pct ?? 0) < cfg.rules.minMarginPct - 0.5 ? 'aut-bad' : (pct ?? 0) > cfg.rules.maxMarginPct + 0.5 ? 'aut-warn' : 'aut-ok';
@@ -305,6 +306,11 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
                         <span className="aut-name">
                           <strong title={p.name}>{p.name}</strong>
                           <span>{p.brand ?? '—'}{!p.in_stock && <> · <b className="aut-bad">fuera de venta</b></>}</span>
+                          <PageUrlCell
+                            source={src}
+                            notify={notify}
+                            onSaved={(url) => setSources((all) => ({ ...all, [p.id]: { ...all[p.id], page_url: url } }))}
+                          />
                           <span className="aut-show-sm"><span className={`aut-tag ${meta.tone}`}>{meta.label}</span> {src.shop}</span>
                         </span>
                       </td>
@@ -316,8 +322,8 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
                       </td>
                       <td className="c-hide-sm"><span className="aut-name aut-name--src"><strong>{src.shop}</strong><span title={src.offer_title ?? undefined}>{src.offer_title ?? '—'}</span></span></td>
                       <td className="c-hide-sm c-nowrap">
-                        {src.link
-                          ? <a className="aut-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} href={src.link} target="_blank" rel="noopener noreferrer" title={src.offer_title ?? undefined}>Ver oferta <ExternalLink size={11} aria-hidden="true" /></a>
+                        {(src.page_url || src.link)
+                          ? <a className="aut-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} href={(src.page_url || src.link)!} target="_blank" rel="noopener noreferrer" title={src.offer_title ?? undefined}>Ver oferta <ExternalLink size={11} aria-hidden="true" /></a>
                           : <span className="aut-muted">sin enlace</span>}
                       </td>
                       <td className="c-hide-sm c-state">
@@ -370,6 +376,94 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
   );
 }
 
+/** Etiqueta corta de la página: "Amazon · B01N1LL62W", "Mercado Libre · MLM123…", o el dominio. */
+function shortUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, '');
+    const asin = u.pathname.match(/\/dp\/([A-Z0-9]{10})/i)?.[1];
+    if (/amazon\./.test(host) && asin) return `Amazon · ${asin.toUpperCase()}`;
+    const mlm = u.pathname.match(/MLM-?\d+/i)?.[0];
+    if (/mercadolibre\./.test(host) && mlm) return `Mercado Libre · ${mlm.toUpperCase()}`;
+    return host;
+  } catch { return url; }
+}
+
+/**
+ * Página que revisa la automatización (product_sources.page_url), debajo del nombre del producto.
+ * Clic en el lápiz → se edita en la misma fila. Enter guarda, Esc cancela. Vacío = buscar en Google.
+ */
+function PageUrlCell({ source, notify, onSaved }: { source: PrimarySource; notify: (t: Toast) => void; onSaved: (url: string | null) => void }) {
+  const current = source.page_url ?? '';
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(current);
+  const [saving, setSaving] = useState(false);
+  const clean = value.trim();
+  const err = clean && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(clean) ? 'Pega la liga completa (https://…)' : '';
+
+  const open = () => { setValue(current); setEditing(true); };
+  const cancel = () => { setValue(current); setEditing(false); };
+  const save = async () => {
+    if (err || saving) return;
+    if (clean === current) { setEditing(false); return; }
+    setSaving(true);
+    const { error } = await supabase.from('product_sources').update({ page_url: clean || null }).eq('id', source.id);
+    setSaving(false);
+    if (error) {
+      notify({ kind: 'error', text: /page_url/.test(error.message) ? 'Falta la migración de page_url: haz push para que se cree la columna.' : error.message });
+      return;
+    }
+    onSaved(clean || null);
+    setEditing(false);
+    notify({ kind: 'ok', text: clean ? 'Página guardada: la próxima revisión lee el precio ahí.' : 'Página quitada: se revisará con la búsqueda en Google.' });
+  };
+
+  if (editing) {
+    return (
+      <span className="aut-page aut-page--edit">
+        <input
+          className={`aut-page__input ${err ? 'is-invalid' : ''}`}
+          type="url"
+          inputMode="url"
+          value={value}
+          autoFocus
+          placeholder={`https://… (página en ${source.shop})`}
+          aria-label={`Página del producto en ${source.shop}`}
+          aria-invalid={!!err}
+          maxLength={500}
+          disabled={saving}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } }}
+        />
+        <span className="aut-page__actions">
+          <button type="button" className="aut-page__btn aut-page__btn--ok" onClick={() => void save()} disabled={saving || !!err} aria-label="Guardar página">
+            {saving ? <RefreshCw size={12} className="aut-spin" aria-hidden="true" /> : <Save size={12} aria-hidden="true" />}
+          </button>
+          <button type="button" className="aut-page__btn" onClick={cancel} disabled={saving} aria-label="Cancelar">
+            <X size={12} aria-hidden="true" />
+          </button>
+        </span>
+        {err && <span className="aut-page__err" role="alert">{err}</span>}
+      </span>
+    );
+  }
+
+  return (
+    <span className="aut-page">
+      {current ? (
+        <a className="aut-page__link" href={current} target="_blank" rel="noopener noreferrer" title={`Revisa esta página: ${current}`}>
+          {shortUrl(current)}
+        </a>
+      ) : (
+        <span className="aut-page__empty" title="Sin página: se revisa con la búsqueda en Google. Agrégala para revisar el precio directo.">Sin página</span>
+      )}
+      <button type="button" className="aut-page__btn" onClick={open} aria-label={current ? 'Editar página del producto' : 'Agregar página del producto'} title={current ? 'Editar página' : 'Agregar página'}>
+        {current ? <Pencil size={11} aria-hidden="true" /> : <Plus size={11} aria-hidden="true" />}
+      </button>
+    </span>
+  );
+}
+
 function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
   product: WatchedProduct; source: PrimarySource; cfg: AutoConfig; notify: (t: Toast) => void; onSaved: () => void; onUnwatch: () => void;
 }) {
@@ -377,6 +471,7 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
   const [changes, setChanges] = useState<PriceChange[]>([]);
   const [q, setQ] = useState(product.search_query ?? '');
   const [price, setPrice] = useState(String(product.price ?? ''));
+
   const [saving, setSaving] = useState(false);
   const cost = round2(Number(source.unit_cost_mxn) + (Number(source.shipping_mxn) || 0));
   const band = bandPrice({ cost, settings: cfg.margin, rules: cfg.rules });
@@ -426,7 +521,7 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
         <div className="aut-field" style={{ marginTop: 8 }}>
           <label htmlFor={`sq-${product.id}`}>Búsqueda con la que se revisa</label>
           <input id={`sq-${product.id}`} value={q} onChange={(e) => setQ(e.target.value)} placeholder={source.offer_title ?? `${product.brand ?? ''} ${product.name}`.trim()} maxLength={160} />
-          <small className="aut-muted">La misma con la que lo encontraste. En ella se localiza la oferta de <b>{source.shop}</b>; si desaparece, se usa la tienda autorizada más barata con el mismo producto, y si no hay, se retira de la venta.</small>
+          <small className="aut-muted">La misma con la que lo encontraste. En ella se localiza la oferta de <b>{source.shop}</b>; si desaparece, se toma la oferta del mismo producto más cercana en costo (primero en {source.shop}) y se reajusta el precio.</small>
         </div>
         <div className="aut-inline" style={{ marginTop: 10, flexWrap: 'wrap' }}>
           <button type="submit" className="aut-btn aut-btn--primary" disabled={saving || !dirty || !!priceErr}><Save size={13} aria-hidden="true" /> {saving ? 'Guardando…' : 'Guardar'}</button>

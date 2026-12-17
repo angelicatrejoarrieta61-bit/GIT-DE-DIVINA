@@ -20,6 +20,7 @@ import {
   productBreadcrumb,
   storeSchema,
 } from '../src/lib/seoRules.js';
+import { LEGAL_PAGES } from '../src/lib/legal.js';
 
 const indexUrl = new URL('../dist/index.html', import.meta.url);
 const data = JSON.parse(await readFile(new URL('./.seo-data.json', import.meta.url), 'utf8'));
@@ -87,6 +88,8 @@ const staticRoutes = [
   { path: '/blog', title: 'Consejos de skincare | Blog Divina Store', description: 'Guías, rutinas e ingredientes para cuidar tu piel y elegir mejor tus productos de skincare.' },
 ];
 for (const route of staticRoutes) await emit(route.path, route);
+// Aviso de Privacidad y Términos: HTML propio (antes los bots veían el título y canonical del Home).
+for (const page of LEGAL_PAGES) await emit(page.path, page);
 
 // Colecciones: la URL canónica es la del menú (/coleccion/cremas-faciales). Si la colección
 // también se abre por su slug interno (/coleccion/cremas-serums), ese HTML apunta al mismo canonical.
@@ -153,6 +156,7 @@ for (const p of data.posts) {
 
 for (const page of data.pages ?? []) {
   const path = `/info/${encodeURIComponent(page.slug)}`;
+  if (LEGAL_PAGES.some((l) => l.path === path)) continue; // las legales ya tienen su HTML
   await emit(path, { title: `${page.title} | Divina Store MX`, description: summary(page.body, `${page.title} — Divina Store MX`) });
 }
 

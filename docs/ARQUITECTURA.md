@@ -1,6 +1,6 @@
 # Divina Store MX — Arquitectura y conexiones
 
-**Actualizado:** 3 de diciembre de 2026 (admin de Pedidos sin Clip: Pagos Stripe, envío en 6 formas, borrar con doble confirmación, avisos al celular) · **Admin:** v1.3
+**Actualizado:** 17 de diciembre de 2026 (precios automáticos: ya no retira productos, toma la oferta más cercana y reajusta el precio) · **Admin:** v1.3
 **Sitio:** https://www.divinastore.com.mx · **Repo:** `angelicatrejoarrieta61-bit/GIT-DE-DIVINA` (rama `main`)
 
 Este documento explica cómo está armado el sitio y con qué se conecta, para que quien lo siga editando no tenga que adivinar. Está escrito a partir del código real. Sustituye a `DEVELOPER_GUIDE.md` y `ESTRUCTURA_PROYECTO.md` (mayo 2026), que quedaron desactualizados (por ejemplo, mencionan una columna `sku` que no existe).
@@ -59,7 +59,7 @@ src/
   lib/                  conexión y lógica compartida (ver sección 5)
   store/cartStore.ts    carrito y cupón aplicado (valida contra la tabla coupons)
   styles/index.css      estilos globales y variables (éste es el que se carga)
-scripts/                sitemap y prerenderizado SEO (corren en el build)
+scripts/                datos SEO y prerenderizado (corren en el build); el sitemap es en vivo (/api/sitemap)
 supabase/migrations/    SQL que se ejecuta a mano en Supabase
 public/                 imágenes fijas (checkout, favicon, og-image)
 ```
@@ -84,6 +84,8 @@ public/                 imágenes fijas (checkout, favicon, og-image)
 | `coupons.ts` | Códigos de descuento: validación pública (`validateCoupon`), regla de cálculo (`couponDiscount`), CRUD del admin, usos y generador de códigos |
 | `seoRules.js` (+ `seoRules.d.ts`) | **Única fuente de SEO**: títulos, descripciones vendedoras, Product schema, URL de colección, schema de la tienda y montos de envío. JS puro porque también lo usa el build en Node |
 | `shipping.ts` | Regla de envío del carrito/checkout (reexporta los montos de `seoRules.js`) |
+| `legal.js` | Rutas, fechas y textos SEO de Aviso de Privacidad y Términos (los usan las páginas, el prerender y el sitemap) |
+| `sitemapCore.js` | Arma `sitemap.xml` con lastmod real (lo usa `api/sitemap.js`) |
 
 ## 6. Base de datos (Supabase)
 
@@ -103,6 +105,7 @@ public/                 imágenes fijas (checkout, favicon, og-image)
 | `sourcing_merchants` | Directorio de tiendas: sitio, días de envío, costo, confianza |
 | `product_sources` | Proveedor elegido para un producto del catálogo |
 | `transactions` | Solo la usan funciones de Clip antiguas (ver sección 9) |
+| `seo_url_state` | SEO dinámico: huella y fecha real del último cambio por URL; fila `#rebuild` de control. Solo escribe el servidor |
 
 **Imágenes:** bucket de Storage `divina-assets`.
 
@@ -118,7 +121,7 @@ public/                 imágenes fijas (checkout, favicon, og-image)
 
 ## 7. Rutas
 
-**Públicas:** `/`, `/catalogo`, `/coleccion/:slug`, `/producto/:slug`, `/blog`, `/blog/:slug`, `/quienes-somos`, `/contacto`, `/programa-promocion`, `/info/:slug` (páginas creadas desde el admin), `/checkout`, `/pago-exitoso`, `/pago-error`, `/mi-pedido` (estado y seguimiento del pedido; ícono junto al carrito).
+**Públicas:** `/`, `/catalogo`, `/coleccion/:slug`, `/producto/:slug`, `/blog`, `/blog/:slug`, `/quienes-somos`, `/contacto`, `/programa-promocion`, `/info/:slug` (páginas creadas desde el admin), `/info/aviso-de-privacidad` (**Aviso de Privacidad**, página fija en código: `PrivacyPage.tsx`; es la URL que va en Meta, Stripe y Google; `/privacidad`, `/aviso-de-privacidad` y `/politica-de-privacidad` redirigen a ella con 301; ancla `#eliminar-datos` para la URL de eliminación de datos de Meta), `/info/terminos-y-condiciones` (**Términos y Condiciones**, `TermsPage.tsx`; `/terminos` y `/terminos-y-condiciones` redirigen con 301). Rutas y fechas de ambas en `src/lib/legal.js`; enlaces en el checkout, el modal Legales y la barra inferior del footer. `/checkout`, `/pago-exitoso`, `/pago-error`, `/mi-pedido` (estado y seguimiento del pedido; ícono junto al carrito).
 
 **Admin** (requiere sesión de Supabase; entrada en `/admin/login`):
 
@@ -266,8 +269,9 @@ Migración: `supabase/migrations/20261029120000_sourcing_auto.sql` (se aplica so
 
 **2. Revisión cada 5 h de la misma oferta.** Supabase `pg_cron` (job `divina-sourcing-tick`, cada 10 min) llama a `https://www.divinastore.com.mx/api/sourcing-auto?job=tick` con el header `x-cron-token` (secreto generado en la base, tabla `private.app_secrets`; solo la llave de servicio puede validarlo con `sourcing_cron_token_ok`). Cada llamada revisa hasta 3 productos **bajo pedido, con oferta elegida y Automatizar encendido** cuya última revisión tenga más de `auto_check_hours` horas. Por producto (`checkProduct`):
 1. Repite la búsqueda guardada (`search_query`; si no hay, el título de la oferta elegida y luego marca + nombre; máx. 2 búsquedas) y localiza **la misma oferta** (`findTrackedOffer`: misma tienda —Amazon MX = Amazon.com.mx— y mismo producto: misma liga o título con ≥ 60 % de las mismas palabras, sin otro tamaño/variante; gana el título más parecido). El precio es el de hoy, con la oferta aplicada.
-2. Si ya no aparece: **otra tienda autorizada (o marcada confiable)** con el mismo producto exacto, la más barata → se cambia el proveedor ("Cambió de proveedor: A → B").
-3. Si no hay ninguna: se **retira de la venta** (`in_stock = false`, `auto_hidden = true`) y vuelve sola cuando la oferta reaparece. Si Google no responde, no se toca nada y se reintenta.
+2. Si ya no aparece (**regla del 17-dic-2026: no retirar, reajustar**): toma la oferta del mismo producto (exacta o probable; nunca otra marca, usado, réplica, mensualidades ni precio sospechoso) **más cercana al costo anterior**, en este orden: misma tienda (p. ej. Amazon) → tienda autorizada/confiable → cualquier tienda no descartada. Si las búsquedas guardadas no dan nada, hace una **búsqueda amplia** (marca + nombre). El precio se reajusta con `bandPrice` para conservar la ganancia **aunque suba** ("Cambió de proveedor: A → B (misma tienda / tienda autorizada / otra tienda)").
+3. Solo si **dos revisiones seguidas** no encuentran el producto en ninguna tienda se **retira de la venta** (`in_stock = false`, `auto_hidden = true`); la primera vez sigue en venta ("Sin oferta · se reintenta"). Vuelve solo cuando aparece una oferta. Si Google no responde, **nunca** se retira ni se cambia el precio. Lo que falló (`error`, `sin_datos`, `sin_proveedor`) se reintenta a los **45 min**, no a las N horas (`dueProducts`). Migración `20261217120000_recheck_hidden_products.sql`: manda a revisar de inmediato los que la regla anterior había retirado.
+0. **Página directa (17-dic-2026):** antes de ir a Google, si la oferta tiene `product_sources.page_url` (Amazon `/dp/ASIN`, Mercado Libre, tiendas con datos estructurados), la revisión **abre esa página** con Bright Data **Web Unlocker** (`BRIGHTDATA_UNLOCKER_ZONE`) y lee precio de hoy y existencia (`parseProductPage`). Si está disponible, ajusta precio y **no consulta Google**; si dice "no disponible" o no se pudo leer, sigue con la búsqueda de siempre. `page_url` se llena solo (liga del anuncio de Google resuelta con `directProductUrl`, o la liga pegada en Abastecimiento) y se edita en Precios automáticos → Editar → **Página del producto**. Migración `20261217130000_product_sources_page_url.sql`. Sin la zona configurada, todo funciona como antes.
 Ya **no** se exigen días de entrega capturados para revisar. Historial en `product_price_checks`; cambios de precio en `product_price_changes`.
 
 **3. Precio automático por costo** (`bandPrice`; `products.auto_price` = **Automatizar**, encendido por defecto):
@@ -370,11 +374,18 @@ Un enlace con `?ref=CODIGO` guarda el código 30 días en el navegador. En el ch
 
 `npm run build` hace tres cosas, en orden:
 
-1. `scripts/generate-sitemap.mjs` — lee Supabase y genera `sitemap.xml`.
+1. `scripts/generate-sitemap.mjs` — lee Supabase y deja los datos para el prerender (`scripts/.seo-data.json`). **Ya no genera el sitemap** y borra `public/sitemap.xml` para que no tape al dinámico.
 2. `vite build` — compila la aplicación.
-3. `scripts/prerender-seo.mjs` — crea un HTML por producto, colección, artículo y página con su título, descripción y datos estructurados ya escritos, para que Google y las redes los lean sin ejecutar JavaScript.
+3. `scripts/prerender-seo.mjs` — crea un HTML por producto, colección, artículo, página y **páginas legales** con su título, descripción y datos estructurados ya escritos, para que Google y las redes los lean sin ejecutar JavaScript.
 
-Consecuencia: un producto nuevo funciona de inmediato en la tienda, pero **su HTML prerenderizado se genera hasta el siguiente deploy** (en el navegador su SEO ya sale completo desde que se crea).
+**SEO dinámico (9-dic-2026):**
+- **`/sitemap.xml` en vivo** (`vercel.json` → `api/sitemap.js`; XML en `src/lib/sitemapCore.js`, datos en `api/_lib/seo.js`). Lee Supabase en cada consulta con caché de 1 h en el CDN: producto nuevo, retirado o artículo publicado entran sin deploy. `lastmod` **real** por URL (producto: último cambio de precio/nombre/foto/descripción/existencia; colección: el más reciente de sus productos; inicio y catálogo: el más reciente de la tienda; blog: `updated_at`; legales: fecha de `legal.js`; sin fecha confiable → sin lastmod). Ya no lleva `changefreq` ni `priority` (Google los ignora). Si Supabase falla responde 503 + `Retry-After`.
+- **Fecha real de cambio** en la tabla `seo_url_state` (migración `20261209120000_seo_url_state.sql`): `path`, `sig` (huella), `lastmod`, `submitted_at`. Solo escribe el servidor; el público solo lee (sin la fila de control `#rebuild`).
+- **Cron de 10 min** (`sourcing-auto?job=tick` → `seoRefresh()`): compara huellas, guarda la fecha del cambio y, si hubo cambios, **dispara un deploy** con `VERCEL_DEPLOY_HOOK_URL` como máximo cada `SEO_REBUILD_HOURS` (6 por defecto) para que el HTML prerenderizado (precio, título, Product schema) quede al día. Sin la variable no reconstruye; lo demás funciona. El resultado sale en la respuesta del tick (`seo`).
+- **IndexNow** (Bing, Yandex, Seznam…; Bing alimenta Copilot y la búsqueda de ChatGPT): 10 min después del deploy avisa las URLs que cambiaron + inicio y catálogo. Llave pública en `api/_lib/seo.js` y archivo `public/f82f4a014a4e75c216c18f0e0447fb7d.txt` (deben coincidir). Google no tiene ping: lee el sitemap.
+- **`robots.txt`:** todo público indexable; bloquea `/admin`, `/checkout`, `/pago-exitoso`, `/pago-error`, `/mi-pedido` y `/api/` (excepto `/api/catalogo`, el feed). Apunta al sitemap.
+
+Consecuencia: un producto nuevo funciona de inmediato en la tienda y entra al sitemap en ≤ 1 h; **su HTML prerenderizado se regenera en el siguiente deploy automático** (≤ 6 h si está el Deploy Hook).
 
 **Reglas (`src/lib/seoRules.js`, octubre 2026)** — se aplican solas a cada producto, también a los nuevos, sin IA ni costo:
 - **Título:** marca + nombre limpio (sin MAYÚSCULAS sueltas, "ml" en minúscula, conectores en minúscula, sin ", Original" al final), recortado a ~58 caracteres en coma o palabra + " | Divina Store".
@@ -384,7 +395,7 @@ Consecuencia: un producto nuevo funciona de inmediato en la tienda, pero **su HT
 - **Tienda:** schema `Store` en todas las páginas con `sameAs` = redes del footer (Facebook, X, Instagram) leídas en el build. Sin `SearchAction` (no existe ruta de búsqueda). Sin la frase "hasta 30 % más barato" (retirada por decisión del dueño).
 - **Sin duplicados:** el HTML trae el bloque `SEO_PRERENDER_*` para bots sin JavaScript; `src/main.tsx` lo retira al arrancar y Helmet escribe los mismos datos → un solo canonical y un solo Product schema.
 - **H1:** todas las páginas tienen uno. Home: título del hero + texto oculto (sólo Google y lectores de pantalla) "Skincare 100% original en México…". Colección y Quiénes somos: H1 oculto si el título se apaga desde el admin.
-- **Sitemap:** incluye fotos de cada producto (`image:image`) para Google Imágenes. `lang="es-MX"`.
+- **Sitemap:** dinámico (ver arriba); incluye fotos de cada producto (`image:image`) para Google Imágenes. `lang="es-MX"`.
 - **Peso:** el admin se descarga sólo al entrar a `/admin` (`React.lazy`). JS inicial de la tienda: 1,359 KB → 638 KB (408 → 186 KB gzip).
 
 ## 15. Variables de entorno (Vercel → Settings → Environment Variables)
@@ -409,6 +420,9 @@ Nunca se guardan en el repositorio.
 | `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY` | Opcional: aviso por WhatsApp vía CallMeBot (dic-2026: sin lugares para registros nuevos) | **No** |
 | `NTFY_TOPIC` | Opcional: aviso de pedido pagado en la app ntfy | **No** |
 | `BRIGHTDATA_API_KEY`, `BRIGHTDATA_SERP_ZONE` | Buscador de proveedores | **No** |
+| `BRIGHTDATA_UNLOCKER_ZONE` | Revisión directa de la página del proveedor (zona Web Unlocker de Bright Data) | **No** |
+| `VERCEL_DEPLOY_HOOK_URL` | SEO dinámico: el cron reconstruye el sitio cuando cambian productos (Vercel → Settings → Git → Deploy Hooks, rama `main`) | **No** |
+| `SEO_REBUILD_HOURS` | Opcional: mínimo de horas entre reconstrucciones automáticas (6) | No |
 | `SUPABASE_SERVICE_KEY`, `CLIP_API_URL`, `CLIP_API_URL_SECURE` | Solo el código antiguo de Clip | No |
 
 ## 16. Cómo se publica un cambio
@@ -461,7 +475,7 @@ Para trabajar en local: `npm install`, crear un `.env` con las variables `VITE_*
 - **Seguridad:** `products.cost_price` (costo de proveedor) y ahora `sourcing_note`/`search_query` se pueden leer con la llave pública. Falta ocultarlos al público (vista pública de productos o permisos por columna).
 - **Migración `20261029120000_sourcing_auto.sql`:** abastecimiento automático (sección 10 bis). Antes de que se aplique, la tienda y el buscador siguen funcionando; las pantallas nuevas muestran el aviso.
 - **Días de entrega por tienda:** ya no bloquean la revisión automática (29-oct-2026). Siguen usándose en Oportunidades y en "Pedidos por comprar" (Verificar proveedor), que aún usan la regla anterior.
-- **Search Console:** después del deploy, enviar `https://www.divinastore.com.mx/sitemap.xml` y pedir indexación de las 4 colecciones (cambiaron de URL canónica).
+- **Search Console / Bing Webmaster:** después del deploy, enviar `https://www.divinastore.com.mx/sitemap.xml` en ambos (Bing: importar desde Search Console) y pedir indexación de las 4 colecciones y de las 2 páginas legales.
 - **Feed de Google Merchant Center** (productos gratis en Google Shopping): no está; el schema ya trae precio, envío y política sin devoluciones.
 - **Migración `20261009120000_orders_clip.sql`:** debe correrse en Supabase para que exista la columna Pago Clip y el candado.
 - **Migración `20261116120000_orders_stripe.sql`:** columnas `stripe_*` y candado de estado; se aplica sola con la Action al hacer push.
@@ -472,7 +486,10 @@ Para trabajar en local: `npm install`, crear un `.env` con las variables `VITE_*
 - ~~Crítico — monto del cobro sin verificar~~ **Resuelto el 29-oct-2026:** `charge-clip` recalcula y cobra el total del servidor (sección 10 bis, punto 4).
 - ~~Pedido marcado `paid` desde el navegador~~ **Resuelto el 16-nov-2026:** el checkout ya no lo hace y el trigger `orders_protect_stripe` impide que la llave pública ponga `paid/shipped/delivered`.
 - ~~Al aplicar un cupón se volvía a montar el formulario de tarjeta de Clip~~ Ya no aplica: la tarjeta se captura en Stripe.
-- **Enlaces rotos:** "Términos y Condiciones" (`/terminos`) y "Aviso de Privacidad" (`/privacidad`) no tienen ruta: dan 404.
+- ~~**Enlaces rotos:** "Términos y Condiciones" (`/terminos`)~~ resuelto el 9-dic-2026 (`/info/terminos-y-condiciones`). ~~"Aviso de Privacidad" (`/privacidad`)~~ resuelto el 7-dic-2026: redirige a `/info/aviso-de-privacidad`. El modal "Legales y Copyright" del footer ya enlaza al aviso completo y dice Stripe (antes Clip).
+- **Aviso de privacidad — falta:** razón social y domicilio completo del responsable (hoy dice "Divina Store®, Ciudad de México"). Agregarlos en `PrivacyPage.tsx` y `TermsPage.tsx` (sección 1) cuando se tengan. ~~El modal legal usaba `hola@`~~ (9-dic-2026: ya dice `info@`).
+- **Devoluciones (decisión del dueño):** los Términos y el schema dicen "sin devoluciones de producto abierto; dañado/equivocado 7 días". La LFPC (art. 56) da 5 días hábiles para revocar compras a distancia; si se decide aceptar devolución de productos sellados, cambiar `TermsPage.tsx` sección 6 y `returnPolicy` en `seoRules.js` al mismo tiempo (Google Merchant compara ambos).
+- **Contenido de producto:** 18 de 22 productos sin descripción (9-dic-2026). Sin descripción el título SEO y el Product schema quedan pobres; es lo que más limita aparecer en Google.
 - ~~"Hasta 12 MSI según tu banco" en el resumen~~ Cambiado el 16-nov-2026 a "Tarjetas de crédito y débito" (Stripe Checkout no tiene MSI configurado).
 - **Teléfono, CP y colonia** no se validan antes de pagar (solo nombre, correo, calle y ciudad).
 - **El carrito se reabre solo** al recargar si estaba abierto (`isOpen` se guarda en `localStorage`).
