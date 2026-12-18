@@ -10,6 +10,8 @@ import {
   bandPrice, findTrackedOffer, shopKey, isForeignPrice, directProductUrl,
 } from './sourcingCore.js';
 
+import { slugify } from './seoRules.js';
+
 export { directProductUrl };
 
 const BRIGHTDATA_TIMEOUT_MS = 55_000;
@@ -363,6 +365,9 @@ export function parseProductPage(html, url = '') {
   let price = null;
   let available = null;
   let title = null;
+  let brand = null;
+  let image = null;
+  let listPrice = null;
 
   if (/amazon\./i.test(url)) {
     const core = text.search(/id="(corePriceDisplay_desktop_feature_div|corePrice_feature_div|corePrice_desktop|apex_desktop)"/);
@@ -379,6 +384,14 @@ export function parseProductPage(html, url = '') {
     if (/no disponible|agotado|currently unavailable|no está disponible/.test(avTxt)) available = false;
     else if (/id="add-to-cart-button"|id="buy-now-button"/.test(text)) available = true;
     title = ((text.match(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/) ?? [])[1] ?? '').replace(/\s+/g, ' ').trim() || null;
+    const byline = ((text.match(/id="bylineInfo"[^>]*>([\s\S]*?)<\/a>/) ?? [])[1] ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    brand = byline.replace(/^(Visita la tienda de|Visit the|Marca:|Brand:)\s*/i, '').replace(/\s*(Store|Tienda)$/i, '').trim() || null;
+    image = (text.match(/data-old-hires="(https:[^"]+)"/) ?? text.match(/"hiRes":"(https:[^"]+)"/) ?? text.match(/"large":"(https:[^"]+)"/) ?? [])[1] ?? null;
+    const basis = text.search(/class="a-price a-text-price"[^>]*data-a-strike="true"|id="basisPrice"|Precio de lista|Precio anterior/);
+    if (basis >= 0) {
+      const m = text.slice(basis, basis + 1200).match(/class="a-offscreen">\s*\$?\s*([\d.,]+)\s*</);
+      if (m) listPrice = priceNum(m[1]);
+    }
   }
 
   // Datos estructurados (Mercado Libre, Liverpool, Walmart, farmacias…)
@@ -395,6 +408,8 @@ export function parseProductPage(html, url = '') {
         if (p !== null) {
           price = p;
           title = title ?? (n.name ? String(n.name) : null);
+          brand = brand ?? (typeof n.brand === 'string' ? n.brand : n.brand?.name ? String(n.brand.name) : null);
+          image = image ?? ([].concat(n.image ?? [])[0] ? String([].concat(n.image)[0]?.url ?? [].concat(n.image)[0]) : null);
           const av2 = String(offer?.availability ?? '');
           if (av2) available = /InStock|LimitedAvailability|PreOrder|OnlineOnly/i.test(av2);
           break;
@@ -408,37 +423,108 @@ export function parseProductPage(html, url = '') {
       ?? text.match(/content="([\d.,]+)"[^>]*(?:property|itemprop)="(?:product:price:amount|og:price:amount|price)"/i);
     if (m) price = priceNum(m[1]);
   }
+  if (!title) title = ((text.match(/property="og:title"[^>]*content="([^"]+)"/i) ?? [])[1] ?? '').trim() || null;
+  if (!image) image = (text.match(/property="og:image"[^>]*content="(https:[^"]+)"/i) ?? [])[1] ?? null;
   if (price === null && available === null) return null;
-  return { price, available, title };
+  if (listPrice !== null && price !== null && listPrice <= price) listPrice = null;
+  const unescape = (v) => (v ? v.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ') : v);
+  return { price, available, title: unescape(title), brand: unescape(brand), image, listPrice };
 }
 
-/** Abre la página con Bright Data Web Unlocker. null si no hay zona configurada o la página no respondió. */
+const BROWSER_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'Accept-Language': 'es-MX,es;q=0.9,en;q=0.6',
+};
+
+/** Página de bloqueo (captcha / robot check) en lugar del producto. */
+const isBlockedPage = (html) => /validateCaptcha|api-services-support@amazon|Type the characters you see|Introduce los caracteres|captcha/i.test(html)
+  && !/id="productTitle"|application\/ld\+json/i.test(html);
+
+/**
+ * Abre la página del producto. 1) Bright Data Web Unlocker (BRIGHTDATA_UNLOCKER_ZONE), que pasa captchas;
+ * 2) si no hay zona o falla, lectura directa desde Vercel (funciona en muchas tiendas; Amazon a veces la bloquea).
+ * @returns {Promise<{ html: string|null, via: string|null, error: string|null }>}
+ */
 async function fetchProductPage(url) {
+  if (!url) return { html: null, via: null, error: 'Sin liga' };
   const apiKey = process.env.BRIGHTDATA_API_KEY;
   const zone = process.env.BRIGHTDATA_UNLOCKER_ZONE;
-  if (!apiKey || !zone || !url) return null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), UNLOCKER_TIMEOUT_MS);
-  try {
-    const r = await fetch('https://api.brightdata.com/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ zone, url, format: 'raw', country: 'mx' }),
-      signal: ctrl.signal,
-    });
-    if (!r.ok) return null;
-    return await r.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  const errors = [];
+  const timed = async (fn) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UNLOCKER_TIMEOUT_MS);
+    try { return await fn(ctrl.signal); } finally { clearTimeout(timer); }
+  };
+  if (apiKey && zone) {
+    try {
+      const html = await timed(async (signal) => {
+        const r = await fetch('https://api.brightdata.com/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ zone, url, format: 'raw', country: 'mx' }),
+          signal,
+        });
+        if (!r.ok) throw new Error(`Bright Data ${r.status}: ${(await r.text().catch(() => '')).slice(0, 120)}`);
+        return r.text();
+      });
+      if (html && !isBlockedPage(html)) return { html, via: 'unlocker', error: null };
+      errors.push('Bright Data devolvió una página de verificación');
+    } catch (e) {
+      errors.push(String(e?.message || e));
+    }
   }
+  try {
+    const html = await timed(async (signal) => {
+      const r = await fetch(url, { headers: BROWSER_HEADERS, redirect: 'follow', signal });
+      if (!r.ok) throw new Error(`La tienda respondió ${r.status}`);
+      return r.text();
+    });
+    if (html && !isBlockedPage(html)) return { html, via: 'directo', error: null };
+    errors.push('La tienda pidió verificación (captcha)');
+  } catch (e) {
+    errors.push(String(e?.message || e));
+  }
+  const hint = apiKey && zone ? '' : ' · configura BRIGHTDATA_UNLOCKER_ZONE en Vercel para leer Amazon sin bloqueos';
+  return { html: null, via: null, error: `${errors.join(' · ')}${hint}`.slice(0, 280) };
 }
 
-/** Revisa la página guardada: { price, available, title } o null si no se pudo leer. */
+/** Nombre de la tienda a partir de la liga. */
+export function shopFromUrl(url) {
+  let host = '';
+  try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return null; }
+  if (/amazon\.com\.mx$/.test(host)) return 'Amazon MX';
+  if (/mercadolibre\.com\.mx$/.test(host)) return 'Mercado Libre';
+  if (/liverpool\.com\.mx$/.test(host)) return 'Liverpool';
+  if (/walmart\.com\.mx$/.test(host)) return 'Walmart';
+  if (/sephora\.com\.mx$/.test(host)) return 'Sephora';
+  if (/sanborns\.com\.mx$/.test(host)) return 'Sanborns';
+  if (/coppel\.com$/.test(host)) return 'Coppel';
+  if (/fahorro\.com$/.test(host)) return 'Farmacias del Ahorro';
+  if (/farmaciasanpablo\.com\.mx$/.test(host)) return 'Farmacia San Pablo';
+  return host;
+}
+
+/** Revisa la página guardada: { price, available, title, … } o null si no se pudo leer. */
 export async function checkProductPage(url) {
-  const html = await fetchProductPage(url);
-  return html ? parseProductPage(html, url) : null;
+  const r = await fetchProductPage(url);
+  return r.html ? parseProductPage(r.html, url) : null;
+}
+
+/**
+ * Lee una página de producto para darlo de alta o cambiar su proveedor.
+ * @returns {Promise<{ ok: boolean, url: string, shop: string|null, title: string|null, brand: string|null,
+ *   price: number|null, listPrice: number|null, image: string|null, available: boolean|null, via: string|null, error: string|null }>}
+ */
+export async function readProductPage(rawUrl) {
+  const url = directProductUrl(rawUrl) || String(rawUrl || '').trim();
+  const base = { url, shop: shopFromUrl(url), title: null, brand: null, price: null, listPrice: null, image: null, available: null, via: null };
+  if (!/^https?:\/\//i.test(url)) return { ok: false, ...base, error: 'Liga inválida' };
+  const r = await fetchProductPage(url);
+  if (!r.html) return { ok: false, ...base, error: r.error };
+  const page = parseProductPage(r.html, url);
+  if (!page || page.price === null) return { ok: false, ...base, ...(page || {}), via: r.via, error: 'Se abrió la página pero no se encontró el precio' };
+  return { ok: true, ...base, ...page, via: r.via, error: null };
 }
 
 /** product_sources principal; tolera que aún no exista la columna page_url (migración pendiente). */
@@ -527,7 +613,14 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   // 0) Página guardada del proveedor: se lee directo (precio de hoy y existencia). Si está disponible, no se va a Google.
   const pageUrl = source?.page_url || (source?.link ? directProductUrl(source.link) : null);
   let page = null;
-  if (pageUrl) page = await checkProductPage(pageUrl);
+  let pageNote = null;
+  if (pageUrl) {
+    const r = await fetchProductPage(pageUrl);
+    if (r.html) page = parseProductPage(r.html, pageUrl);
+    if (!r.html) pageNote = `No se pudo leer su página (${r.error})`;
+    else if (!page || page.price === null) pageNote = 'Se abrió su página pero no se encontró el precio';
+    else if (page.available === false) pageNote = 'Su página dice no disponible';
+  }
 
   const queries = checkQueries(product, source);
   // Producto contra el que se buscan sustitutos: la búsqueda con la que lo encontraste (p. ej. "… Espumoso 473")
@@ -540,7 +633,9 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
   const merchants = {};
   if (page && page.price !== null && page.available !== false) {
     tracked = {
-      id: null, merchant_id: source.merchant_id ?? null, shop: source.shop, title: page.title || source.offer_title,
+      id: null,
+      merchant_id: shopKey(shopFromUrl(pageUrl) || source.shop) === shopKey(source.shop) ? source.merchant_id ?? null : null,
+      shop: shopFromUrl(pageUrl) || source.shop, title: page.title || source.offer_title,
       link: pageUrl, unit_price_mxn: page.price, shipping: Number(source.shipping_mxn) || 0, discountPct: null, match: 'exacta',
       fromPage: true,
     };
@@ -588,7 +683,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
 
   // Google no respondió: nunca se retira ni se cambia el precio; se reintenta en ~45 min (dueProducts)
   if (!total) {
-    const note = lastError ? `No se pudo consultar: ${lastError}` : 'Google no devolvió ofertas';
+    const note = [pageNote, lastError ? `Google: ${lastError}` : 'Google no devolvió ofertas'].filter(Boolean).join(' · ');
     const status = lastError ? 'error' : 'sin_datos';
     await db.from('products').update({ sourcing_status: status, sourcing_note: note.slice(0, 300), sourcing_checked_at: now }).eq('id', product.id);
     await logCheck({ status, price_after: current, note: note.slice(0, 300) });
@@ -606,7 +701,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
       : 'Ninguna tienda tiene el mismo producto';
     const retire = auto && product.in_stock && product.sourcing_status === 'sin_proveedor';
     const suffix = !auto ? '' : retire ? ' · retirado de la venta' : product.in_stock ? ' · sigue en venta, se reintenta' : ' · fuera de venta';
-    const patch = { sourcing_status: 'sin_proveedor', sourcing_note: `${note}${suffix}`.slice(0, 300), sourcing_checked_at: now };
+    const patch = { sourcing_status: 'sin_proveedor', sourcing_note: `${pageNote ? `${pageNote} · ` : ''}${note}${suffix}`.slice(0, 300), sourcing_checked_at: now };
     if (retire) Object.assign(patch, { in_stock: false, auto_hidden: true });
     await db.from('products').update(patch).eq('id', product.id);
     if (source) await db.from('product_sources').update({ available: false, last_checked_at: now }).eq('id', source.id);
@@ -626,7 +721,7 @@ export async function checkProduct(db, product, cfg, { cacheMinutes = 30 } = {})
       ? `${switched ? `Cambió de proveedor: ${source?.shop ?? 'sin proveedor'} →` : 'Otra oferta,'} ${offerTxt} (${SUBSTITUTE_LABEL[pick.substituteTier]})`
       : offerTxt,
     band.note,
-    page && page.available === false ? `Su página dice no disponible` : null,
+    !pick.fromPage ? pageNote : null,
     !auto ? 'Automatizar apagado: precio sin cambio' : null,
   ].filter(Boolean);
 
@@ -845,4 +940,150 @@ export async function discoverFromSeeds(db, seeds) {
     added += data?.length ?? 0;
   }
   return added;
+}
+
+
+// ─── Alta y cambio de proveedor por liga (17-dic-2026) ─────────────
+// La liga del producto en la tienda es la fuente de verdad: de ahí salen título, foto, costo y existencia.
+// El precio de venta se calcula con la banda de ganancia (bandPrice, mitad de la banda) y desde ahí
+// la revisión automática vuelve a leer ESA página y mueve la venta con el costo (aunque sea $1).
+
+/** Descarga la foto del proveedor y la sube a tu almacenamiento (divina-assets/products/…). null si falla. */
+async function storeImage(db, imageUrl, slug) {
+  if (!imageUrl) return null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15_000);
+    const r = await fetch(imageUrl, { headers: BROWSER_HEADERS, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+    if (!r.ok) return null;
+    const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+    if (!/^image\//.test(type)) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 2000 || buf.length > 8_000_000) return null;
+    const ext = (type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+    const path = `products/${slug}-1-${Date.now()}.${ext}`;
+    const { error } = await db.storage.from('divina-assets').upload(path, buf, { contentType: type, upsert: true });
+    return error ? null : path;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fija la liga del proveedor de un producto y lo revisa YA con esa página:
+ * guarda la liga, actualiza tienda, título de la oferta y costo, y recalcula la venta con tus reglas.
+ * @param {object} opts.page  lectura previa (readProductPage) para no abrir la página dos veces
+ */
+export async function setProductPage(db, productId, rawUrl, cfg, opts = {}) {
+  const { data: product, error } = await db.from('products').select('*').eq('id', productId).maybeSingle();
+  if (error || !product) return { ok: false, error: 'Producto no encontrado' };
+  const now = new Date().toISOString();
+  const source = await primarySource(db, productId);
+  const page = opts.page ?? await readProductPage(rawUrl);
+  const url = page.url;
+
+  // Sin lectura: se guarda la liga igual (la siguiente revisión la vuelve a intentar) y se explica por qué
+  if (!page.ok) {
+    if (source) await db.from('product_sources').update({ page_url: url, link: url, shop: page.shop || source.shop }).eq('id', source.id);
+    else {
+      await db.from('product_sources').insert({
+        product_id: productId, shop: page.shop || 'Proveedor', offer_title: product.name, link: url, page_url: url,
+        unit_cost_mxn: Number(product.cost_price) || 0, shipping_mxn: 0, sale_price_mxn: Number(product.price) || 0,
+        margin_mxn: 0, is_primary: true, match_level: 'exacta',
+      });
+    }
+    await db.from('products').update({ sourcing_note: `Liga guardada. No se pudo leer: ${page.error}`.slice(0, 300), sourcing_checked_at: null }).eq('id', productId);
+    return { ok: false, saved: true, error: page.error, page };
+  }
+
+  const shipping = source && shopKey(source.shop) === shopKey(page.shop) ? Number(source.shipping_mxn) || 0 : 0;
+  const cost = round2(page.price + shipping);
+  const current = Number(product.price) || 0;
+  // Proveedor nuevo: la venta se recalcula desde cero con tus reglas (mitad de la banda de ganancia)
+  const band = bandPrice({ cost, prevCost: null, current: null, settings: cfg.margin, rules: cfg.rules, market: null });
+  const auto = product.auto_price !== false;
+  const finalPrice = auto ? band.target : current;
+  const available = page.available !== false;
+  const m = computeMargin(finalPrice, page.price, cfg.margin, shipping);
+
+  const sourceRow = {
+    merchant_id: source && shopKey(source.shop) === shopKey(page.shop) ? source.merchant_id ?? null : null,
+    offer_id: null, shop: page.shop, offer_title: page.title || product.name, link: url, page_url: url,
+    unit_cost_mxn: page.price, shipping_mxn: shipping, sale_price_mxn: finalPrice,
+    margin_mxn: m.margin ?? 0, match_level: 'exacta', last_checked_at: now, available,
+  };
+  if (source) await db.from('product_sources').update(sourceRow).eq('id', source.id);
+  else await db.from('product_sources').insert({ ...sourceRow, product_id: productId, is_primary: true });
+
+  const note = `${page.shop} a ${page.price} (revisado en su página)${available ? '' : ' · su página dice no disponible'} · ganancia ${m.marginPct ?? '—'}%`;
+  const patch = {
+    cost_price: cost, sourcing_status: 'ok', sourcing_note: note.slice(0, 300), sourcing_checked_at: now,
+    ...(auto ? { price: finalPrice } : {}),
+    ...(available && auto ? { in_stock: true, auto_hidden: false } : {}),
+  };
+  if (!product.image_url && page.image) {
+    const path = await storeImage(db, page.image, product.slug || slugify(product.name));
+    if (path) Object.assign(patch, { image_url: path, images: [path], image_status: 'done' });
+  }
+  await db.from('products').update(patch).eq('id', productId);
+  if (auto && finalPrice !== current) {
+    await db.from('product_price_changes').insert({
+      product_id: productId, old_price: current, new_price: finalPrice, unit_cost: cost, market_low: null,
+      reason: `Nueva liga del proveedor: ${note}`.slice(0, 300), source: 'manual',
+    }).then(() => undefined, () => undefined);
+  }
+  await db.from('product_price_checks').insert({
+    product_id: productId, status: 'ok', price_before: current, price_after: auto ? finalPrice : current,
+    best_shop: page.shop, best_unit_cost: page.price, offers_total: 1, offers_exact: 1, note: note.slice(0, 300),
+  }).then(() => undefined, () => undefined);
+
+  return { ok: true, page, cost, price: auto ? finalPrice : current, changed: auto && finalPrice !== current, marginPct: m.marginPct, available };
+}
+
+/**
+ * Da de alta un producto nuevo desde la liga de la tienda (bajo pedido, vigilado y automatizado).
+ * input: { url, name, brand, price?, comparePrice?, collectionId?, page? }
+ */
+export async function addProductFromPage(db, cfg, input) {
+  const page = input.page?.ok ? input.page : await readProductPage(input.url);
+  const name = String(input.name || page.title || '').trim().slice(0, 200);
+  if (!name) return { ok: false, error: 'Pon el título del producto.' };
+  const cost = page.ok ? round2(page.price) : Number(input.cost) > 0 ? round2(Number(input.cost)) : null;
+  if (!cost) return { ok: false, error: page.error ? `No se pudo leer la página (${page.error}). Escribe el costo a mano.` : 'Falta el costo.' };
+
+  const band = bandPrice({ cost, prevCost: null, current: null, settings: cfg.margin, rules: cfg.rules, market: null });
+  const price = Number(input.price) > 0 ? round2(Number(input.price)) : band.target;
+  const compare = Number(input.comparePrice) > price ? round2(Number(input.comparePrice)) : null;
+
+  const base = slugify(name) || `producto-${Date.now()}`;
+  const { data: taken } = await db.from('products').select('slug').like('slug', `${base}%`);
+  const used = new Set((taken ?? []).map((r) => r.slug));
+  let slug = base;
+  for (let i = 2; used.has(slug); i += 1) slug = `${base}-${i}`;
+
+  const image = await storeImage(db, input.image || page.image, slug);
+  const now = new Date().toISOString();
+  const available = page.ok ? page.available !== false : true;
+  const { data: product, error } = await db.from('products').insert({
+    name, slug, brand: String(input.brand || page.brand || '').trim() || null,
+    price, compare_price: compare, cost_price: cost,
+    category: input.collectionId || null,
+    fulfillment: 'bajo_pedido', in_stock: available, tags: ['bajo-pedido'],
+    auto_price: true, auto_hidden: false,
+    image_url: image, images: image ? [image] : [], image_status: image ? 'done' : 'pending',
+    search_query: compactQuery(name).slice(0, 160),
+    sourcing_status: page.ok ? 'ok' : null,
+    sourcing_note: page.ok ? `${page.shop} a ${page.price} (revisado en su página)` : `Liga guardada; no se pudo leer: ${page.error}`.slice(0, 300),
+    sourcing_checked_at: page.ok ? now : null,
+  }).select('id,name,slug,price').single();
+  if (error || !product) return { ok: false, error: error?.message || 'No se pudo crear el producto.' };
+
+  const m = computeMargin(price, cost, cfg.margin, 0);
+  const { error: srcErr } = await db.from('product_sources').insert({
+    product_id: product.id, merchant_id: null, offer_id: null, shop: page.shop || 'Proveedor', offer_title: page.title || name,
+    link: page.url, page_url: page.url, unit_cost_mxn: cost, shipping_mxn: 0, sale_price_mxn: price,
+    margin_mxn: m.margin ?? 0, match_level: 'exacta', is_primary: true, last_checked_at: page.ok ? now : null, available,
+  });
+  if (srcErr) return { ok: true, product, warning: `Producto creado, pero no se guardó el proveedor: ${srcErr.message}` };
+  return { ok: true, product, price, cost, marginPct: m.marginPct, image: !!image, read: page.ok };
 }

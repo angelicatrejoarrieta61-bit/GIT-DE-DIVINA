@@ -20,7 +20,7 @@
 .cat-wrap { container-type: inline-size; container-name: cat; }
 
 .cat-table {
-  --cat-cols: 48px minmax(200px, 3fr) minmax(84px, 0.9fr) minmax(104px, 1fr) 80px 80px 56px 50px 50px 116px 128px;
+  --cat-cols: 48px minmax(200px, 3fr) minmax(84px, 0.9fr) minmax(104px, 1fr) 80px 76px 80px 56px 50px 50px 116px 128px;
   border: 1px solid var(--src-line);
   border-radius: var(--src-radius);
   background: rgba(255, 255, 255, 0.015);
@@ -213,4 +213,21 @@ select.cat-input option { background: #111; color: #fff; }
   .cat-new { grid-template-columns: 1fr 1fr; }
   .cat-new__name { grid-column: 1 / -1; }
   .cat-search { max-width: none; flex-basis: 100%; }
+}
+
+/* Costo del proveedor (solo lectura: lo escribe Precios automáticos) */
+.cat-cost { justify-content: center; }
+.cat-cost__val {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 1px; padding: 2px 4px; border-radius: 6px;
+  color: inherit; text-decoration: none; font-variant-numeric: tabular-nums; font-size: 12.5px; line-height: 1.2;
+  transition: background .15s;
+}
+.cat-cost__val small { font-size: 10.5px; color: var(--src-ok); font-weight: 600; }
+.cat-cost__val small.is-bad { color: #ff8a8a; }
+.cat-cost__val:hover { background: rgba(255,255,255,.06); }
+.cat-cost__val:focus-visible { outline: 2px solid var(--src-lime, #c4fc15); outline-offset: 1px; }
+.cat-cost__none { text-align: right; opacity: .5; }
+@container cat (max-width: 1040px) {
+  .cat-cost__val { align-items: flex-start; }
+  .cat-cost__none { text-align: left; }
 }

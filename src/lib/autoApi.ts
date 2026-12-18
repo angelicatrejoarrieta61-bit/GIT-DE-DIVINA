@@ -4,7 +4,14 @@
 import { supabase } from './supabase';
 import { DEFAULT_MARGIN, DEFAULT_RULES, type MarginSettings, type PriceRules } from './sourcingCore.js';
 
-export type AutoJob = 'check' | 'verify-order' | 'evaluate' | 'opportunities';
+export type AutoJob = 'check' | 'verify-order' | 'evaluate' | 'opportunities' | 'page-read' | 'page-set' | 'page-add';
+
+/** Lectura de la página de un producto (api/sourcing-auto · page-read). */
+export interface PageRead {
+  ok: boolean; url: string; shop: string | null; title: string | null; brand: string | null;
+  price: number | null; listPrice: number | null; image: string | null; available: boolean | null;
+  via: string | null; error: string | null;
+}
 
 /** Llama a la función de automatización con la sesión del admin. */
 export async function callAuto<T = unknown>(job: AutoJob, body: Record<string, unknown> = {}): Promise<T> {

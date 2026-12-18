@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   loadSettings, dueProducts, checkProduct, verifyOrder, evaluateOpportunity, discoverFromSeeds,
+  readProductPage, setProductPage, addProductFromPage,
 } from '../src/lib/sourcingServer.js';
 import { seoRefresh } from './_lib/seo.js';
 
@@ -19,6 +20,9 @@ import { seoRefresh } from './_lib/seo.js';
  *  - check          Revisar un producto ahora (admin).            Body: { productId }
  *  - verify-order   Verificar proveedor de un pedido pagado (admin). Body: { orderId }
  *  - evaluate       Evaluar una oportunidad ahora (admin).        Body: { opportunityId }
+ *  - page-read      Leer la página de un producto en la tienda (admin, sin guardar). Body: { url }
+ *  - page-set       Fijar la liga del proveedor y revisar YA con esa página (admin). Body: { productId, url }
+ *  - page-add       Dar de alta un producto desde la liga (admin).  Body: { url, name, brand, price?, comparePrice?, collectionId?, cost?, image? }
  *
  * Auth: x-cron-token (validado en la base con sourcing_cron_token_ok) o sesión de admin (Bearer).
  * Env (Vercel): BRIGHTDATA_API_KEY, BRIGHTDATA_SERP_ZONE, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
@@ -171,6 +175,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { data: p, error } = await db.from('products').select('*').eq('id', id).maybeSingle();
       if (error || !p) return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
       const result = await checkProduct(db, p, cfg, { cacheMinutes: 0 });
+      return res.status(200).json({ ok: true, result });
+    }
+
+    if (job === 'page-read') {
+      const url = String(body.url || '').trim().slice(0, 1000);
+      if (!/^https?:\/\//i.test(url)) return res.status(400).json({ ok: false, error: 'Pega la liga completa (https://…).' });
+      const page = await readProductPage(url);
+      return res.status(200).json({ ok: true, page });
+    }
+
+    if (job === 'page-set') {
+      const id = String(body.productId || '');
+      const url = String(body.url || '').trim().slice(0, 1000);
+      if (!UUID_RE.test(id)) return res.status(400).json({ ok: false, error: 'Producto inválido.' });
+      if (!/^https?:\/\//i.test(url)) return res.status(400).json({ ok: false, error: 'Pega la liga completa (https://…).' });
+      const result = await setProductPage(db, id, url, cfg);
+      return res.status(200).json({ ok: true, result });
+    }
+
+    if (job === 'page-add') {
+      const url = String(body.url || '').trim().slice(0, 1000);
+      if (!/^https?:\/\//i.test(url)) return res.status(400).json({ ok: false, error: 'Pega la liga completa (https://…).' });
+      const collectionId = body.collectionId ? String(body.collectionId) : null;
+      const result = await addProductFromPage(db, cfg, {
+        url,
+        name: String(body.name || '').slice(0, 200),
+        brand: String(body.brand || '').slice(0, 80),
+        price: Number(body.price) || null,
+        comparePrice: Number(body.comparePrice) || null,
+        cost: Number(body.cost) || null,
+        image: typeof body.image === 'string' && /^https:\/\//.test(body.image) ? body.image : null,
+        collectionId: collectionId && UUID_RE.test(collectionId) ? collectionId : null,
+      });
+      if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, result });
     }
 

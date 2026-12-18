@@ -12,6 +12,7 @@ import {
   Bot, RefreshCw, Search, X, ExternalLink, AlertTriangle, ShieldCheck, Save, PackageCheck, Plus, Pencil, Trash2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { AddByUrlModal } from './AddByUrlModal';
 import { bandPrice, computeMargin, round2, timeAgo } from '../../lib/sourcing';
 import {
   callAuto, loadAutoConfig, saveConfig, isMissingSchema, moneyMx, shortDateTime, AUTO_KEYS, type AutoConfig,
@@ -23,7 +24,7 @@ interface WatchedProduct {
   id: string; name: string; slug: string; brand: string | null; price: number; cost_price: number | null;
   in_stock: boolean; fulfillment: string | null; auto_price: boolean; auto_hidden: boolean;
   sourcing_status: 'ok' | 'sin_proveedor' | 'sin_datos' | 'error' | null; sourcing_note: string | null;
-  sourcing_checked_at: string | null; search_query: string | null;
+  sourcing_checked_at: string | null; search_query: string | null; compare_price: number | null;
 }
 interface PrimarySource {
   id: string; product_id: string; shop: string; offer_title: string | null; link: string | null;
@@ -76,6 +77,8 @@ export const AdminAuto: React.FC = () => {
   const [cfg, setCfg] = useState<AutoConfig | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [schemaError, setSchemaError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => { void loadAutoConfig().then(setCfg); }, []);
   useEffect(() => {
@@ -90,11 +93,16 @@ export const AdminAuto: React.FC = () => {
         <div>
           <h1 className="aut-title"><Bot size={20} aria-hidden="true" /> Precios automáticos</h1>
           <p className="aut-sub">
-            Cada {cfg?.rules.checkHours ?? 5} h se revisa <b>la misma oferta</b> de la que sacaste cada producto. Si el costo sube o baja, tu venta se mueve igual,
-            siempre con ganancia de {cfg?.rules.minMarginPct ?? 25}–{cfg?.rules.maxMarginPct ?? 35}%. Si la oferta desaparece se usa otra tienda autorizada
-            con el mismo producto; si no hay, se retira de la venta hasta que vuelva.
+            Aquí se fija <b>el precio que ve la gente en el catálogo</b>. Cada {cfg?.rules.checkHours ?? 5} h se abre <b>la página del proveedor</b> de cada producto
+            (la liga debajo del nombre): si su precio sube o baja, aunque sea $1, tu costo y tu venta se recalculan con ganancia de {cfg?.rules.minMarginPct ?? 25}–{cfg?.rules.maxMarginPct ?? 35}%.
+            Si la página no tiene el producto, se toma la oferta más cercana del mismo producto; solo se retira si ninguna tienda lo tiene dos revisiones seguidas.
             {cfg && !cfg.enabled && <b className="aut-warn"> La automatización está apagada.</b>}
           </p>
+        </div>
+        <div className="aut-head__cta">
+          <button type="button" className="aut-btn aut-btn--primary aut-btn--lg" onClick={() => setAdding(true)} disabled={!cfg}>
+            <Plus size={16} aria-hidden="true" /> Agregar nuevo producto
+          </button>
         </div>
       </header>
 
@@ -114,7 +122,14 @@ export const AdminAuto: React.FC = () => {
         ))}
       </div>
 
-      {tab === 'productos' && cfg && <ProductsTab cfg={cfg} notify={setToast} onSchemaError={setSchemaError} />}
+      {tab === 'productos' && cfg && <React.Fragment key={reloadKey}><ProductsTab cfg={cfg} notify={setToast} onSchemaError={setSchemaError} /></React.Fragment>}
+      {adding && (
+        <AddByUrlModal
+          notify={setToast}
+          onClose={() => setAdding(false)}
+          onAdded={() => { setAdding(false); setTab('productos'); setReloadKey((k) => k + 1); }}
+        />
+      )}
       {tab === 'pedidos' && <OrdersTab notify={setToast} onSchemaError={setSchemaError} />}
       {tab === 'reglas' && cfg && <RulesTab cfg={cfg} onSaved={(c) => { setCfg(c); setToast({ kind: 'ok', text: 'Reglas guardadas. Se usan desde la próxima revisión.' }); }} notify={setToast} />}
       {!cfg && <div className="aut-table-wrap" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="aut-skel" />)}</div>}
@@ -140,7 +155,7 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
     setLoading(true);
     const [prods, srcs, ch] = await Promise.all([
       supabase.from('products')
-        .select('id,name,slug,brand,price,cost_price,in_stock,fulfillment,auto_price,auto_hidden,sourcing_status,sourcing_note,sourcing_checked_at,search_query')
+        .select('id,name,slug,brand,price,compare_price,cost_price,in_stock,fulfillment,auto_price,auto_hidden,sourcing_status,sourcing_note,sourcing_checked_at,search_query')
         .eq('fulfillment', 'bajo_pedido').order('name').limit(1000),
       supabase.from('product_sources').select('*').eq('is_primary', true),
       supabase.from('product_price_changes').select('id', { count: 'exact', head: true }).gte('changed_at', new Date(Date.now() - 86400_000).toISOString()),
@@ -259,7 +274,6 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
           ))}
         </div>
         <button type="button" className="aut-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={13} className={loading ? 'aut-spin' : ''} aria-hidden="true" /> Actualizar</button>
-        <Link className="aut-btn aut-btn--primary" to="/admin/abastecimiento"><Plus size={13} aria-hidden="true" /> Agregar desde Abastecimiento</Link>
       </div>
 
       {loading ? (
@@ -307,9 +321,11 @@ function ProductsTab({ cfg, notify, onSchemaError }: { cfg: AutoConfig; notify: 
                           <strong title={p.name}>{p.name}</strong>
                           <span>{p.brand ?? '—'}{!p.in_stock && <> · <b className="aut-bad">fuera de venta</b></>}</span>
                           <PageUrlCell
+                            productId={p.id}
+                            productName={p.name}
                             source={src}
                             notify={notify}
-                            onSaved={(url) => setSources((all) => ({ ...all, [p.id]: { ...all[p.id], page_url: url } }))}
+                            onSaved={() => void load()}
                           />
                           <span className="aut-show-sm"><span className={`aut-tag ${meta.tone}`}>{meta.label}</span> {src.shop}</span>
                         </span>
@@ -393,29 +409,48 @@ function shortUrl(url: string): string {
  * Página que revisa la automatización (product_sources.page_url), debajo del nombre del producto.
  * Clic en el lápiz → se edita en la misma fila. Enter guarda, Esc cancela. Vacío = buscar en Google.
  */
-function PageUrlCell({ source, notify, onSaved }: { source: PrimarySource; notify: (t: Toast) => void; onSaved: (url: string | null) => void }) {
+function PageUrlCell({ productId, productName, source, notify, onSaved }: {
+  productId: string; productName: string; source: PrimarySource; notify: (t: Toast) => void; onSaved: () => void;
+}) {
   const current = source.page_url ?? '';
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(current);
   const [saving, setSaving] = useState(false);
   const clean = value.trim();
-  const err = clean && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(clean) ? 'Pega la liga completa (https://…)' : '';
+  const err = clean && !/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(clean) ? 'Pega la liga completa (https://…)' : '';
 
   const open = () => { setValue(current); setEditing(true); };
   const cancel = () => { setValue(current); setEditing(false); };
   const save = async () => {
     if (err || saving) return;
-    if (clean === current) { setEditing(false); return; }
-    setSaving(true);
-    const { error } = await supabase.from('product_sources').update({ page_url: clean || null }).eq('id', source.id);
-    setSaving(false);
-    if (error) {
-      notify({ kind: 'error', text: /page_url/.test(error.message) ? 'Falta la migración de page_url: haz push para que se cree la columna.' : error.message });
+    if (!clean) {
+      // Quitar la liga: se vuelve a revisar con la búsqueda en Google
+      setSaving(true);
+      const { error } = await supabase.from('product_sources').update({ page_url: null }).eq('id', source.id);
+      setSaving(false);
+      if (error) { notify({ kind: 'error', text: error.message }); return; }
+      setEditing(false);
+      notify({ kind: 'ok', text: 'Liga quitada: se revisará con la búsqueda en Google.' });
+      onSaved();
       return;
     }
-    onSaved(clean || null);
-    setEditing(false);
-    notify({ kind: 'ok', text: clean ? 'Página guardada: la próxima revisión lee el precio ahí.' : 'Página quitada: se revisará con la búsqueda en Google.' });
+    setSaving(true);
+    try {
+      // El servidor guarda la liga, abre la página y recalcula costo y venta con tus reglas
+      const r = await callAuto<{ result: { ok: boolean; saved?: boolean; error?: string; price?: number; cost?: number; changed?: boolean; marginPct?: number | null; available?: boolean; page?: { shop: string | null; title: string | null } } }>(
+        'page-set', { productId, url: clean },
+      );
+      const x = r.result;
+      setEditing(false);
+      notify(x.ok
+        ? { kind: 'ok', text: `${productName}: ${x.page?.shop ?? 'proveedor'} a ${moneyMx(x.cost)} · venta ${x.changed ? 'ajustada a' : 'sin cambio:'} ${moneyMx(x.price)}${x.marginPct !== null && x.marginPct !== undefined ? ` (${x.marginPct}%)` : ''}${x.available === false ? ' · su página dice no disponible' : ''}` }
+        : { kind: 'error', text: `Liga guardada, pero no se pudo leer la página: ${x.error ?? 'sin respuesta'}` });
+      onSaved();
+    } catch (e) {
+      notify({ kind: 'error', text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (editing) {
@@ -471,13 +506,20 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
   const [changes, setChanges] = useState<PriceChange[]>([]);
   const [q, setQ] = useState(product.search_query ?? '');
   const [price, setPrice] = useState(String(product.price ?? ''));
+  const [name, setName] = useState(product.name ?? '');
+  const [brand, setBrand] = useState(product.brand ?? '');
+  const [compare, setCompare] = useState(product.compare_price ? String(product.compare_price) : '');
 
   const [saving, setSaving] = useState(false);
   const cost = round2(Number(source.unit_cost_mxn) + (Number(source.shipping_mxn) || 0));
   const band = bandPrice({ cost, settings: cfg.margin, rules: cfg.rules });
   const priceNum = Number(price);
   const priceErr = price.trim() === '' || !Number.isFinite(priceNum) || priceNum <= 0 ? 'Pon un precio válido' : '';
-  const dirty = q.trim() !== (product.search_query ?? '') || (!priceErr && priceNum !== Number(product.price));
+  const cmpNum = compare.trim() === '' ? null : Number(compare);
+  const nameErr = name.trim() ? '' : 'Pon el título';
+  const cmpErr = cmpNum !== null && (!Number.isFinite(cmpNum) || cmpNum <= 0 || (!priceErr && cmpNum <= priceNum)) ? 'Debe ser mayor que el precio de venta (o déjalo vacío)' : '';
+  const dirty = q.trim() !== (product.search_query ?? '') || (!priceErr && priceNum !== Number(product.price))
+    || name.trim() !== product.name || brand.trim() !== (product.brand ?? '') || (cmpNum ?? null) !== (product.compare_price ? Number(product.compare_price) : null);
 
   useEffect(() => {
     void (async () => {
@@ -492,9 +534,11 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (priceErr) return;
+    if (priceErr || nameErr || cmpErr) return;
     setSaving(true);
-    const patch: Record<string, unknown> = { search_query: q.trim() || null };
+    const patch: Record<string, unknown> = {
+      search_query: q.trim() || null, name: name.trim(), brand: brand.trim() || null, compare_price: cmpNum,
+    };
     if (priceNum !== Number(product.price)) patch.price = priceNum;
     const { error } = await supabase.from('products').update(patch).eq('id', product.id);
     if (!error && patch.price !== undefined) {
@@ -511,6 +555,21 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
     <div className="aut-detail__grid">
       <form onSubmit={save} noValidate>
         <h4>Editar</h4>
+        <div className="aut-detail__fields">
+        <div className="aut-field aut-field--wide">
+          <label htmlFor={`pn-${product.id}`}>Título en tu tienda</label>
+          <input id={`pn-${product.id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} aria-invalid={!!nameErr} />
+          {nameErr && <small className="aut-bad">{nameErr}</small>}
+        </div>
+        <div className="aut-field">
+          <label htmlFor={`pb-${product.id}`}>Marca</label>
+          <input id={`pb-${product.id}`} value={brand} onChange={(e) => setBrand(e.target.value)} maxLength={80} />
+        </div>
+        <div className="aut-field">
+          <label htmlFor={`pc-${product.id}`}>Precio anterior (tachado)</label>
+          <input id={`pc-${product.id}`} type="number" inputMode="decimal" min={1} step={1} value={compare} onChange={(e) => setCompare(e.target.value)} placeholder="Vacío = sin precio tachado" aria-invalid={!!cmpErr} />
+          {cmpErr && <small className="aut-bad">{cmpErr}</small>}
+        </div>
         <div className="aut-field">
           <label htmlFor={`pv-${product.id}`}>Precio de venta</label>
           <input id={`pv-${product.id}`} type="number" inputMode="decimal" min={1} step={1} value={price} onChange={(e) => setPrice(e.target.value)} aria-invalid={!!priceErr} />
@@ -518,14 +577,14 @@ function ProductDetail({ product, source, cfg, notify, onSaved, onUnwatch }: {
             {priceErr || `Con costo ${moneyMx(cost)}: ${cfg.rules.minMarginPct}% = ${moneyMx(band.lo)} · ${cfg.rules.maxMarginPct}% = ${moneyMx(band.hi)}${product.auto_price ? '. Con Automatizar encendido, la siguiente revisión lo regresa a ese rango.' : ''}`}
           </small>
         </div>
-        <div className="aut-field" style={{ marginTop: 8 }}>
-          <label htmlFor={`sq-${product.id}`}>Búsqueda con la que se revisa</label>
+        <div className="aut-field aut-field--wide">
+          <label htmlFor={`sq-${product.id}`}>Búsqueda de respaldo en Google</label>
           <input id={`sq-${product.id}`} value={q} onChange={(e) => setQ(e.target.value)} placeholder={source.offer_title ?? `${product.brand ?? ''} ${product.name}`.trim()} maxLength={160} />
-          <small className="aut-muted">La misma con la que lo encontraste. En ella se localiza la oferta de <b>{source.shop}</b>; si desaparece, se toma la oferta del mismo producto más cercana en costo (primero en {source.shop}) y se reajusta el precio.</small>
+          <small className="aut-muted">Solo se usa si la página del proveedor (liga debajo del nombre) no se puede leer o ya no tiene el producto.</small>
+        </div>
         </div>
         <div className="aut-inline" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-          <button type="submit" className="aut-btn aut-btn--primary" disabled={saving || !dirty || !!priceErr}><Save size={13} aria-hidden="true" /> {saving ? 'Guardando…' : 'Guardar'}</button>
-          <Link className="aut-btn" to={`/admin/abastecimiento?product=${product.id}`}>Cambiar oferta en Abastecimiento <ExternalLink size={11} aria-hidden="true" /></Link>
+          <button type="submit" className="aut-btn aut-btn--primary" disabled={saving || !dirty || !!priceErr || !!nameErr || !!cmpErr}><Save size={13} aria-hidden="true" /> {saving ? 'Guardando…' : 'Guardar'}</button>
           <button type="button" className="aut-btn" onClick={onUnwatch}>Dejar de vigilar</button>
         </div>
       </form>

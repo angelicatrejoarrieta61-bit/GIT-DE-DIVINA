@@ -280,6 +280,7 @@ export const AdminProducts: React.FC = () => {
               <span role="columnheader">Marca</span>
               <span role="columnheader">Colección</span>
               <span role="columnheader" className="num">Precio</span>
+              <span role="columnheader" className="num" title="Costo del proveedor: lo lee Precios automáticos de la página del producto">Costo</span>
               <span role="columnheader" className="num">Antes</span>
               <span role="columnheader" className="num">Stock</span>
               <span role="columnheader">Tienda</span>
@@ -325,6 +326,26 @@ export const AdminProducts: React.FC = () => {
                     <div className="cat-cell num" role="cell">
                       <span className="cat-lbl">Precio</span>
                       <input className="cat-input cat-input--price" inputMode="decimal" value={draft(r, 'price')} onChange={(e) => edit(r, 'price', e.target.value)} onBlur={() => void commitNumber(r, 'price')} onKeyDown={onEnter} aria-label="Precio" />
+                    </div>
+
+                    <div className="cat-cell num cat-cost" role="cell">
+                      <span className="cat-lbl">Costo</span>
+                      {r.cost_price != null && Number(r.cost_price) > 0 ? (
+                        <Link
+                          to="/admin/automatizacion"
+                          className="cat-cost__val"
+                          title={`Costo del proveedor ${money(Number(r.cost_price))} (de la página que lee Precios automáticos). Margen bruto antes de comisión: ${money(Number(r.price) - Number(r.cost_price))}`}
+                        >
+                          {money(Number(r.cost_price))}
+                          {Number(r.price) > 0 && (
+                            <small className={Number(r.price) - Number(r.cost_price) > 0 ? '' : 'is-bad'}>
+                              {Math.round(((Number(r.price) - Number(r.cost_price)) / Number(r.price)) * 100)}%
+                            </small>
+                          )}
+                        </Link>
+                      ) : (
+                        <span className="cat-cost__none" title={r.fulfillment === 'bajo_pedido' ? 'Sin costo: agrega su liga en Precios automáticos' : 'Stock propio'}>—</span>
+                      )}
                     </div>
 
                     <div className="cat-cell num" role="cell">

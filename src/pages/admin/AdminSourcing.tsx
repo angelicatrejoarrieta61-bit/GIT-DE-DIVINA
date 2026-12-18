@@ -9,11 +9,12 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { supabase, uploadProductImage } from '../../lib/supabase';
 import { BarcodeScanner } from '../../components/BarcodeScanner';
 import {
-  buildSpec, computeMargin, evaluateOffers, evaluateAll, bandPrice, DEFAULT_RULES, isBarcode, queryFromUrl, directProductUrl, shopKey, compactQuery, money, slugify, timeAgo, detectBrand, round2, norm, verifyUrl, domainOf,
+  buildSpec, computeMargin, evaluateOffers, evaluateAll, bandPrice, DEFAULT_RULES, isBarcode, directProductUrl, shopKey, compactQuery, money, slugify, timeAgo, detectBrand, round2, norm, verifyUrl, domainOf,
   DEFAULT_MARGIN, MATCH_RANK,
   type EvaluatedOffer, type MarginSettings, type MatchLevel, type PriceRules, type SourcingMerchant, type SourcingOffer, type Trust,
 } from '../../lib/sourcing';
 import { loadAutoConfig } from '../../lib/autoApi';
+import { AddByUrlModal } from './AddByUrlModal';
 import './AdminSourcing.css';
 
 // ─── Tipos locales ────────────────────────────────────────────
@@ -78,6 +79,8 @@ export function AdminSourcing() {
   const [query, setQuery] = useState(params.get('q') ?? '');
   // Liga pegada en el buscador: se guarda como página del proveedor (revisión directa) si eliges una oferta de esa tienda
   const [pastedUrl, setPastedUrl] = useState<{ url: string; shop: string } | null>(null);
+  // Liga pegada → alta directa desde la página del producto (AddByUrlModal)
+  const [urlModal, setUrlModal] = useState<string | null>(null);
   const pageFor = (o: { shop: string; link: string | null } | null): string | null => {
     if (!o) return null;
     if (pastedUrl && shopKey(o.shop) === shopKey(pastedUrl.shop)) return directProductUrl(pastedUrl.url) ?? pastedUrl.url;
@@ -237,16 +240,12 @@ export function AdminSourcing() {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     let q = query.trim();
-    // Pegaste un enlace de tienda: se convierte en la búsqueda exacta del producto
+    // Pegaste un enlace de tienda: se lee ESA página (precio, título, foto), no la búsqueda de Google
     if (/^https?:\/\//i.test(q)) {
-      const fromUrl = queryFromUrl(q);
-      if (!fromUrl) { setError('No reconocí el producto en ese enlace. Escribe el nombre.'); return; }
-      setPastedUrl({ url: q, shop: fromUrl.shop });
-      q = fromUrl.query;
-      setQuery(q);
-      notify({ kind: 'ok', text: `Buscando el producto del enlace de ${fromUrl.shop}${fromUrl.code ? ` (${fromUrl.code})` : ''}` });
+      setUrlModal(q);
+      return;
     }
-    else setPastedUrl(null);
+    setPastedUrl(null);
     if (isBarcode(q) && !linked) {
       const p = catalog.find((x) => x.ean === q.replace(/\s/g, ''));
       if (p) linkProduct(p);
@@ -823,6 +822,14 @@ export function AdminSourcing() {
         />
       )}
 
+      {urlModal !== null && (
+        <AddByUrlModal
+          initialUrl={urlModal}
+          notify={notify}
+          onClose={() => setUrlModal(null)}
+          onAdded={() => { setUrlModal(null); setQuery(''); }}
+        />
+      )}
       {toast && (
         <div className={`src-toast src-toast--${toast.kind}`} role="status">
           {toast.text}
